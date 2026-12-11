@@ -17,6 +17,7 @@ import SatellitePage from './pages/SatellitePage';
 import WeatherPage from './pages/WeatherPage';
 import PestRiskPage from './pages/PestRiskPage';
 import RecommendationsPage from './pages/RecommendationsPage';
+import YieldPage from './pages/YieldPage';
 import ReportsPage from './pages/ReportsPage';
 import SettingsPage from './pages/SettingsPage';
 import { authService } from './services/authService';
@@ -97,6 +98,8 @@ export default function App() {
 
           <Route path="/recommendations" element={<RecommendationsPage />} />
           <Route path="/farms/:id/recommendations" element={<RecommendationsPage />} />
+
+          <Route path="/yield" element={<YieldPage />} />
 
           <Route path="/reports" element={<ReportsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

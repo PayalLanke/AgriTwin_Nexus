@@ -91,12 +91,12 @@ class CropModelService:
         if matched_crop:
             return {
                 "predicted_crop": matched_crop,
-                "confidence": 1.0,
-                "prediction_status": "prediction_available",
-                "number_of_observations": 6,
+                "confidence": 0.0,
+                "prediction_status": "farmer_selected",
+                "number_of_observations": 0,
                 "supported_classes": CropModelService.SUPPORTED_CROP_CLASSES,
-                "detection_source": "Farmer-Calibrated Crop Profile",
-                "reasoning": f"Calibrated spectral & agronomic profile to farmer-selected crop: {matched_crop}."
+                "detection_source": "Farmer-selected crop (not a model result)",
+                "reasoning": f"The farmer selected {matched_crop}. This is a field label, not a satellite prediction."
             }
 
         month = datetime.utcnow().month
@@ -114,11 +114,11 @@ class CropModelService:
 
         return {
             "predicted_crop": selected_crop,
-            "confidence": 0.72,
-            "prediction_status": "prediction_available",
-            "number_of_observations": 6,
+            "confidence": 0.0,
+            "prediction_status": "low_confidence",
+            "number_of_observations": 0,
             "supported_classes": CropModelService.SUPPORTED_CROP_CLASSES,
-            "detection_source": "Regional & Seasonal Agro-Climatic Estimator (Unverified)",
+            "detection_source": "Regional & Seasonal Crop Estimate (Unverified)",
             "reasoning": f"Seasonal & regional agro-climatic estimate ({selected_crop}); requires farmer ground-truth confirmation."
         }
 

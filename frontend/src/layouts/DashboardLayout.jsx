@@ -2,24 +2,26 @@ import React from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
+import { useLanguage } from '../context/LanguageContext';
 
 export default function DashboardLayout() {
   const location = useLocation();
+  const { t } = useLanguage();
 
   const getPageTitle = (path) => {
-    if (path.startsWith('/farms/add')) return 'Register Farm Boundary';
-    if (path.startsWith('/farms/edit')) return 'Edit Boundary ROI';
-    if (path.startsWith('/farms/view')) return 'Farm Spatial Specifications';
-    if (path.startsWith('/farms')) return 'Registered Agricultural Plots';
-    if (path.startsWith('/digital-twin')) return '3D Spatial Twin Studio';
-    if (path.startsWith('/satellite')) return 'Sentinel-2 Multispectral Hub';
-    if (path.startsWith('/weather')) return 'Micro-Climate Telemetry Station';
-    if (path.startsWith('/pest-risk')) return 'Pathogen Risk Radar';
-    if (path.startsWith('/yield')) return 'Yield Projection Engine';
-    if (path.startsWith('/recommendations')) return 'Autonomous Action Protocols';
-    if (path.startsWith('/reports')) return 'Digital Twin Audit Dossiers';
-    if (path.startsWith('/settings')) return 'System Telemetry Configurations';
-    return 'Digital Twin Command HUD';
+    if (path.startsWith('/farms/add')) return t('add_farm_title');
+    if (path.startsWith('/farms/edit')) return t('edit_farm_title');
+    if (path.startsWith('/farms/view')) return t('farms_title');
+    if (path.startsWith('/farms')) return t('farms_title');
+    if (path.startsWith('/digital-twin')) return t('twin_title');
+    if (path.startsWith('/satellite')) return t('sat_title');
+    if (path.startsWith('/weather')) return t('wx_title');
+    if (path.startsWith('/pest-risk')) return t('risk_title');
+    if (path.startsWith('/yield')) return t('yield_title');
+    if (path.startsWith('/recommendations')) return t('rec_title');
+    if (path.startsWith('/reports')) return t('rep_title');
+    if (path.startsWith('/settings')) return t('settings_title');
+    return t('dash_title');
   };
 
   return (

@@ -117,18 +117,25 @@ class WeatherService:
             cur  = data.get("current", {})
             daily = data.get("daily", {})
 
-            wmo_code   = cur.get("weather_code", 0)
-            condition, icon_emoji = _wmo(wmo_code)
-            wind_kmh   = round(cur.get("wind_speed_10m", 0), 1)
-            humidity   = int(cur.get("relative_humidity_2m", 60))
-            precip_mm  = round(cur.get("precipitation", 0.0), 1)
-            spray_msg, spray_ok = _spray_window(wind_kmh, humidity, precip_mm)
+            wmo_code   = cur.get("weather_code")
+            condition, icon_emoji = _wmo(wmo_code) if wmo_code is not None else (None, None)
+            wind_value = cur.get("wind_speed_10m")
+            humidity_value = cur.get("relative_humidity_2m")
+            precip_value = cur.get("precipitation")
+            wind_kmh   = round(wind_value, 1) if wind_value is not None else None
+            humidity   = int(humidity_value) if humidity_value is not None else None
+            precip_mm  = round(precip_value, 1) if precip_value is not None else None
+            spray_msg, spray_ok = (
+                _spray_window(wind_kmh, humidity, precip_mm)
+                if wind_kmh is not None and humidity is not None and precip_mm is not None
+                else (None, None)
+            )
 
             # Wind direction compass
-            wind_deg   = cur.get("wind_direction_10m", 0) or 0
+            wind_deg   = cur.get("wind_direction_10m")
             compass    = ["N","NNE","NE","ENE","E","ESE","SE","SSE",
                           "S","SSW","SW","WSW","W","WNW","NW","NNW"]
-            wind_dir   = compass[round(wind_deg / 22.5) % 16]
+            wind_dir   = compass[round(wind_deg / 22.5) % 16] if wind_deg is not None else None
 
             # Build 7-day forecast array
             forecast_days = []
@@ -149,20 +156,21 @@ class WeatherService:
                     d = datetime.strptime(date_str, "%Y-%m-%d")
                     label = "Today" if i == 0 else day_names[d.weekday()]
                     fmt_date = f"{month_names[d.month-1]} {d.day}"
-                    c, emoji = _wmo(wmo_codes[i] if i < len(wmo_codes) else 0)
-                    rp = rain_prob[i] if i < len(rain_prob) else 20
-                    wmax = wind_max[i] if i < len(wind_max) else 10
-                    rs = rain_sum[i] if i < len(rain_sum) else 0
+                    code = wmo_codes[i] if i < len(wmo_codes) else None
+                    c, emoji = _wmo(code) if code is not None else (None, None)
+                    rp = rain_prob[i] if i < len(rain_prob) else None
+                    wmax = wind_max[i] if i < len(wind_max) else None
+                    rs = rain_sum[i] if i < len(rain_sum) else None
 
-                    if rs > 1.0 or (rp or 0) > 70:
+                    if (rs is not None and rs > 1.0) or (rp is not None and rp > 70):
                         advice = "Postpone pesticide spraying due to high rain risk"
                         icon_k = "rain"
-                    elif wmax > 15:
+                    elif wmax is not None and wmax > 15:
                         advice = "Irrigation recommended; avoid aerial spraying"
                         icon_k = "cloudy"
                     else:
-                        advice = "Optimal window for field spraying & irrigation"
-                        icon_k = "sun"
+                        advice = "Check local field conditions before spraying"
+                        icon_k = "cloudy"
 
                     forecast_days.append({
                         "day":           label,
@@ -170,9 +178,9 @@ class WeatherService:
                         "tempMax":       round(temp_max[i], 1) if i < len(temp_max) else None,
                         "tempMin":       round(temp_min[i], 1) if i < len(temp_min) else None,
                         "humidity":      None,
-                        "rainProbability": int(rp or 0),
-                        "rainfallMm":    round(rs, 1),
-                        "windMaxKmh":    round(wmax, 1),
+                        "rainProbability": int(rp) if rp is not None else None,
+                        "rainfallMm":    round(rs, 1) if rs is not None else None,
+                        "windMaxKmh":    round(wmax, 1) if wmax is not None else None,
                         "condition":     c,
                         "icon":          icon_k,
                         "emoji":         emoji,
@@ -188,18 +196,18 @@ class WeatherService:
                 "data_source":       "Open-Meteo (WMO standard, 1 km resolution)",
                 "last_updated":      datetime.utcnow().strftime("%d %b %Y, %H:%M UTC"),
                 "current": {
-                    "temperature_c":         round(cur.get("temperature_2m", 28), 1),
-                    "feels_like_c":          round(cur.get("apparent_temperature", 29), 1),
+                    "temperature_c":         round(cur["temperature_2m"], 1) if cur.get("temperature_2m") is not None else None,
+                    "feels_like_c":          round(cur["apparent_temperature"], 1) if cur.get("apparent_temperature") is not None else None,
                     "humidity_percent":      humidity,
-                    "pressure_hpa":          round(cur.get("surface_pressure", 1013), 1),
+                    "pressure_hpa":          round(cur["surface_pressure"], 1) if cur.get("surface_pressure") is not None else None,
                     "wind_speed_kmh":        wind_kmh,
                     "wind_direction":        wind_dir,
                     "rainfall_mm":           precip_mm,
                     "condition":             condition,
                     "icon_emoji":            icon_emoji,
-                    "soil_temperature_c":    round(cur.get("soil_temperature_0cm", 25), 1),
-                    "soil_moisture_m3":      round(cur.get("soil_moisture_0_to_1cm", 0.25), 3),
-                    "solar_radiation_wm2":   round(cur.get("shortwave_radiation", 600), 1),
+                    "soil_temperature_c":    round(cur["soil_temperature_0cm"], 1) if cur.get("soil_temperature_0cm") is not None else None,
+                    "soil_moisture_m3":      round(cur["soil_moisture_0_to_1cm"], 3) if cur.get("soil_moisture_0_to_1cm") is not None else None,
+                    "solar_radiation_wm2":   round(cur["shortwave_radiation"], 1) if cur.get("shortwave_radiation") is not None else None,
                     "spray_suitability":     spray_msg,
                     "is_optimal_spray":      spray_ok,
                 },
@@ -228,10 +236,14 @@ class WeatherService:
             main    = data.get("main", {})
             wind    = data.get("wind", {})
             weather = data.get("weather", [{}])[0]
-            rain    = data.get("rain", {}).get("1h", 0.0)
-            wind_kmh = round(wind.get("speed", 0) * 3.6, 1)
-            humidity = main.get("humidity", 60)
-            spray_msg, spray_ok = _spray_window(wind_kmh, humidity, rain)
+            rain    = data.get("rain", {}).get("1h")
+            wind_kmh = round(wind["speed"] * 3.6, 1) if wind.get("speed") is not None else None
+            humidity = main.get("humidity")
+            spray_msg, spray_ok = (
+                _spray_window(wind_kmh, humidity, rain)
+                if wind_kmh is not None and humidity is not None and rain is not None
+                else (None, None)
+            )
 
             return {
                 "status":      "available",
@@ -240,14 +252,14 @@ class WeatherService:
                 "data_source": "OpenWeatherMap Live API",
                 "last_updated": datetime.utcnow().strftime("%d %b %Y, %H:%M UTC"),
                 "current": {
-                    "temperature_c":      round(main.get("temp", 28), 1),
-                    "feels_like_c":       round(main.get("feels_like", 29), 1),
+                    "temperature_c":      round(main["temp"], 1) if main.get("temp") is not None else None,
+                    "feels_like_c":       round(main["feels_like"], 1) if main.get("feels_like") is not None else None,
                     "humidity_percent":   humidity,
-                    "pressure_hpa":       main.get("pressure", 1013),
+                    "pressure_hpa":       main.get("pressure"),
                     "wind_speed_kmh":     wind_kmh,
                     "wind_direction":     "N/A",
-                    "rainfall_mm":        round(rain, 1),
-                    "condition":          weather.get("description", "Clear").title(),
+                    "rainfall_mm":        round(rain, 1) if rain is not None else None,
+                    "condition":          weather.get("description", "").title() or None,
                     "icon_emoji":         "🌤️",
                     "soil_temperature_c": None,
                     "soil_moisture_m3":   None,

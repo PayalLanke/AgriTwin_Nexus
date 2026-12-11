@@ -52,13 +52,8 @@ export default function AdminDashboardPage() {
     totalAcres: 0
   });
 
-  // Simulated Telemetry Activity Logs
-  const [logs, setLogs] = useState([
-    { id: 1, time: '15:32:01', level: 'INFO', msg: 'Sentinel-2 L2A Tile Ingestion for Grid 43QKD initiated via Google Earth Engine API.' },
-    { id: 2, time: '15:28:44', level: 'SUCCESS', msg: 'GeoJSON vector area calculation verified: 3.85 Ha computed.' },
-    { id: 3, time: '15:15:10', level: 'INFO', msg: 'OpenWeather API weather sync successful for region Maharashtra (Lat 18.52 N).' },
-    { id: 4, time: '14:50:22', level: 'SUCCESS', msg: 'Farmer session usr_demo_1 authenticated successfully.' }
-  ]);
+  // A live backend activity-log feed is not connected.
+  const [logs] = useState([]);
 
   useEffect(() => {
     const admin = authService.getAdminUser();
@@ -337,9 +332,9 @@ export default function AdminDashboardPage() {
                   <span style={{ fontSize: '0.75rem', fontWeight: '700', textTransform: 'uppercase', color: 'var(--color-teal)' }}>
                     API Pipeline Status
                   </span>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginTop: '4px' }}>
-                    <span>Sentinel-2 GEE Engine: <b>Operational</b></span>
-                    <span style={{ color: 'var(--color-primary)', fontWeight: '700' }}>100% Online</span>
+                  <div style={{ display: 'grid', gap: '4px', fontSize: '0.8rem', marginTop: '4px' }}>
+                    <span>Sentinel vegetation check: <b>Public STAC, on demand</b></span>
+                    <span>Earth Engine crop classifier: <b>Not configured; requires project authentication and labeled farms</b></span>
                   </div>
                 </div>
               </div>
@@ -519,7 +514,7 @@ export default function AdminDashboardPage() {
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.15rem' }}>System Audit Logs & Service Telemetry</h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '0.825rem', color: 'var(--color-text-secondary)' }}>
-                  Real-time activity logs from Earth Engine ingestion, GeoJSON processing, and API endpoints.
+                  This project does not yet connect a live backend activity-log feed.
                 </p>
               </div>
               <button onClick={loadAdminData} className="btn btn-secondary" style={{ fontSize: '0.8rem' }}>
@@ -535,7 +530,7 @@ export default function AdminDashboardPage() {
                 <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#94a3b8' }}>agritwin_telemetry.log</span>
               </div>
               <div style={styles.terminalContent}>
-                {logs.map((log) => (
+                {logs.length === 0 ? <span style={{ color: '#94a3b8' }}>No live activity logs available.</span> : logs.map((log) => (
                   <div key={log.id} style={{ display: 'flex', gap: '1rem', fontFamily: 'monospace', fontSize: '0.8rem' }}>
                     <span style={{ color: '#64748b' }}>[{log.time}]</span>
                     <span style={{ color: log.level === 'SUCCESS' ? '#4ade80' : '#38bdf8', fontWeight: '700' }}>

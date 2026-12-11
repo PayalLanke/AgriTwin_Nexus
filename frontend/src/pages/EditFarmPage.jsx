@@ -5,12 +5,16 @@ import { farmService, CROP_OPTIONS } from '../services/farmService';
 import { cropDetectionEngine } from '../services/cropDetectionEngine';
 import { calculatePolygonArea, getPolygonCenter } from '../utils/geoUtils';
 import { useLanguage } from '../context/LanguageContext';
+import { translateCrop } from '../utils/farmerContent';
+import { farmerCopy } from '../utils/farmerContent';
+import FarmerGuidanceCard from '../components/FarmerGuidanceCard';
 import { ArrowLeft, Save, AlertCircle, Sprout, Layers, Calendar, FileText, Crosshair, CheckCircle2, Sparkles, RefreshCw } from 'lucide-react';
 
 export default function EditFarmPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const farmerText = farmerCopy(language);
 
   const [farmName, setFarmName] = useState('');
   const [cropType, setCropType] = useState('');
@@ -274,7 +278,7 @@ export default function EditFarmPage() {
                 >
                   {CROP_OPTIONS.map((c) => (
                     <option key={c} value={c} style={{ background: '#0b1612', color: '#f1f5f9' }}>
-                      {c}
+                      {translateCrop(c, language)}
                     </option>
                   ))}
                 </select>
@@ -282,13 +286,24 @@ export default function EditFarmPage() {
 
               {/* AI Satellite Crop Detection Result Banner */}
               {detectedCropInfo && (
+                <>
+                <FarmerGuidanceCard
+                  farm={{ farmName: farmName || farmerText.selectedFarm, cropType }}
+                  detection={detectedCropInfo}
+                  language={language}
+                />
+                {detectedCropInfo.detectedCropName !== 'Uncertain / Unspecified' && detectedCropInfo.landUseStatus !== 'non_farm' && (
+                  <button type="button" onClick={() => setCropType(detectedCropInfo.detectedCropName)} style={styles.detectedCropButton}>
+                    {farmerText.applyCrop}: {translateCrop(detectedCropInfo.detectedCropName, language)}
+                  </button>
+                )}
                 <div style={{
+                  display: 'none',
                   marginTop: '0.75rem',
                   padding: '0.85rem 1rem',
                   borderRadius: '14px',
                   background: 'rgba(0, 217, 255, 0.08)',
                   border: '1px solid rgba(0, 217, 255, 0.35)',
-                  display: 'flex',
                   flexDirection: 'column',
                   gap: '0.45rem',
                   boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
@@ -424,6 +439,7 @@ export default function EditFarmPage() {
                     )}
                   </div>
                 </div>
+                </>
               )}
             </div>
 
@@ -506,6 +522,7 @@ export default function EditFarmPage() {
 }
 
 const styles = {
+  detectedCropButton: { display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.6rem 0.8rem', border: 0, borderRadius: 9, background: '#22e58a', color: '#062014', fontWeight: 800, cursor: 'pointer', marginTop: '0.6rem' },
   container: {
     display: 'flex',
     flexDirection: 'column',

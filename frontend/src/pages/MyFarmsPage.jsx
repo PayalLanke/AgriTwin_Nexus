@@ -4,11 +4,12 @@ import { farmService } from '../services/farmService';
 import { authService } from '../services/authService';
 import { useLanguage } from '../context/LanguageContext';
 import Modal from '../components/Modal';
+import { translateCrop } from '../utils/farmerContent';
 import { Sprout, PlusCircle, Eye, Edit2, Trash2, Calendar, MapPin, Layers, Search, User, CheckCircle2, Navigation } from 'lucide-react';
 
 export default function MyFarmsPage() {
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const currentUser = authService.getCurrentUser();
 
   const [farms, setFarms] = useState([]);
@@ -47,7 +48,7 @@ export default function MyFarmsPage() {
         farms.filter(
           (f) =>
             f.farmName.toLowerCase().includes(q) ||
-            f.cropType.toLowerCase().includes(q)
+            (f.cropType || '').toLowerCase().includes(q)
         )
       );
     }
@@ -171,7 +172,7 @@ export default function MyFarmsPage() {
               <div style={styles.cardHeader}>
                 <div>
                   <h3 style={styles.farmName}>{farm.farmName}</h3>
-                  <span style={styles.cropBadge}>{farm.cropType ? t(`crop_${farm.cropType.toLowerCase()}`) || farm.cropType : t('crop_unspecified')}</span>
+                  <span style={styles.cropBadge}>{farm.cropType ? translateCrop(farm.farmerConfirmedCrop || farm.modelDetectedCrop || farm.cropType, language) : t('crop_unspecified')}</span>
                 </div>
                 <span className="badge badge-teal font-mono">{farm.status || t('common_available')}</span>
               </div>
