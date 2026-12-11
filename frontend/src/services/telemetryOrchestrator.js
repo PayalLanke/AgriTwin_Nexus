@@ -11,8 +11,15 @@ export const telemetryOrchestrator = {
   enrichFarmTelemetry(farm) {
     if (!farm) return null;
 
-    // Prioritize confirmed crop -> model detected crop -> farmer selected crop
-    const cropName = farm.farmer_confirmed_crop || farm.model_detected_crop || farm.farmer_selected_crop || farm.cropType || 'Wheat';
+    // Farm API responses are normalized to camelCase in farmService, while a few
+    // callers still pass the backend's snake_case fields directly. Read both.
+    // Never turn a farmer-entered crop into a model prediction.
+    const farmerConfirmedCrop = farm.farmer_confirmed_crop || farm.farmerConfirmedCrop || null;
+    const modelDetectedCrop = farm.model_detected_crop || farm.modelDetectedCrop || null;
+    const farmerSelectedCrop = farm.farmer_selected_crop || farm.farmerSelectedCrop || farm.cropType || null;
+    const cropName = farmerConfirmedCrop || modelDetectedCrop || farmerSelectedCrop || 'Crop not confirmed';
+    const predictionStatus = farm.crop_prediction_status || farm.cropPredictionStatus ||
+      (modelDetectedCrop ? 'prediction_available' : 'pending_analysis');
     const profile = cropDetectionEngine.getCropProfile(cropName);
     const sowingDateStr = farm.sowingDate || farm.sowing_date || '2026-07-01';
 
@@ -26,7 +33,7 @@ export const telemetryOrchestrator = {
     const growthStage = this.calculateGrowthStage(cropName, daysElapsed);
 
     // 1. Real Satellite Observations & Spectral Indices
-    const satObs = farm.last_satellite_observation || farm.satelliteData || null;
+    const satObs = farm.last_satellite_observation || farm.lastSatelliteObservation || farm.satelliteData || null;
     const realIndices = satObs && satObs.indices ? satObs.indices : null;
 
     const indices = realIndices ? {
@@ -106,11 +113,16 @@ export const telemetryOrchestrator = {
       historicalObservations,
       subPlots,
       // Ground-truth crop classification metadata
-      farmer_selected_crop: farm.farmer_selected_crop || farm.cropType,
-      model_detected_crop: farm.model_detected_crop || cropName,
-      model_confidence: farm.model_confidence || 0.93,
-      farmer_confirmed_crop: farm.farmer_confirmed_crop || null,
-      crop_prediction_status: farm.crop_prediction_status || 'prediction_available'
+      farmer_selected_crop: farmerSelectedCrop,
+      farmerSelectedCrop,
+      model_detected_crop: modelDetectedCrop,
+      modelDetectedCrop,
+      model_confidence: farm.model_confidence ?? farm.modelConfidence ?? null,
+      modelConfidence: farm.model_confidence ?? farm.modelConfidence ?? null,
+      farmer_confirmed_crop: farmerConfirmedCrop,
+      farmerConfirmedCrop,
+      crop_prediction_status: predictionStatus,
+      cropPredictionStatus: predictionStatus
     };
   },
 

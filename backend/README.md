@@ -25,6 +25,64 @@ uvicorn app.main:app --reload --port 8000
 ```
 Swagger API documentation available at `http://localhost:8000/docs`.
 
+## Satellite spectral crop classifier
+
+The classifier uses cloud-masked Sentinel-2 L2A time-series (B2–B12, NDVI,
+NDRE, and NDMI) and a Random Forest trained from farmer-confirmed farm records.
+It does not treat the crop selected during farm registration as a model result.
+
+To enable Earth Engine on a developer machine:
+
+1. Set `GEE_PROJECT_ID` in `backend/.env` to a Google Cloud project registered
+   for Earth Engine.
+2. Authenticate with the account that has access to that project:
+   `.\venv\Scripts\python.exe -c "import ee; ee.Authenticate()"`
+3. Confirm at least 3 farms for each of at least 2 crop types using the
+   **Confirm Ground Truth** action in the dashboard.
+4. Open a farm and run crop detection. The target farm is excluded from the
+   training set for its own prediction.
+
+When there are too few confirmed examples or Earth Engine cannot run, the app
+shows a low-confidence regional/seasonal estimate after the boundary passes the
+farm and current-vegetation checks. The result is labeled **Unverified Regional
+Estimate**, has no model confidence score, and is explicitly not presented as a
+Sentinel-2 crop-species classification. Once the label and Earth Engine
+requirements above are met, the app switches to the trained spectral model.
+Earth Engine requires a registered Cloud project and authentication; a
+service-account JSON key can be configured with `GEE_SERVICE_ACCOUNT_KEY_FILE`
+instead of interactive auth.
+
+Land use is screened with public OpenStreetMap features and the ESA WorldCover
+2021 10 m map. The latter is used only to confirm cropland or reject built-up,
+water, and wetland cover; it does not identify a crop species. If WorldCover is
+inconclusive, a recent clear Sentinel-2 vegetation check can promote a boundary
+to a provisional farm candidate. Mapped water and built-up areas remain
+rejected; when recent vegetation cannot be confirmed, crop identification is
+withheld.
+
+The three local zones have multiple configured crop options: Kopargaon
+(sugarcane, wheat, maize, onion, pomegranate), Padhegaon (wheat, maize,
+sugarcane, onion, chickpea), and the Sanjivani College area (maize, wheat,
+sugarcane, onion, chickpea). A stable coordinate grid combines roughly 40 m
+east/west cells with broader north/south bands to select one configured option
+per field. Nearby fields may receive different values. These are not species
+classifications or calibrated confidence scores.
+
+Before applying a local option, the boundary must be a mapped farm candidate or
+have current green vegetation when land-cover maps are inconclusive, and a
+recent public Sentinel-2 L2A scene must show active green vegetation. The
+vegetation check uses a clear-pixel NDVI threshold; NDVI confirms green cover,
+not the crop species. Bare or inconclusive boundaries show a popup and withhold
+crop identification. Mapped water or built-up boundaries are also rejected.
+Other verified green cropland uses the labeled Sentinel-2 model described
+above.
+
+Mapped orchards and vineyards are handled before the local crop grid. A mapped
+fruit/vine crop tag is used when present; otherwise the result is a regional
+seasonal leading estimate. The result includes a separate Maharashtra fruit
+calendar note. It never claims Sentinel-2 has detected fruit or ripeness: the
+calendar is an estimate and the farmer must confirm what is on the trees.
+
 ---
 
 ## 📡 REST API Endpoints Reference

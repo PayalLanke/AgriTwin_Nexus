@@ -1,7 +1,7 @@
 import * as turf from '@turf/turf';
 
 /**
- * Calculates the approximate area of a GeoJSON polygon in Hectares and Acres.
+ * Calculates geodesic area for a GeoJSON polygon in square meters, hectares, and acres.
  * @param {Object} geojsonPolygon - GeoJSON Polygon or Feature
  * @returns {Object} { hectares: number, acres: number, sqMeters: number }
  */
@@ -16,13 +16,16 @@ export const calculatePolygonArea = (geojsonPolygon) => {
     
     // Area in square meters
     const sqMeters = turf.area(feature);
+    if (!Number.isFinite(sqMeters) || sqMeters <= 0) {
+      return { hectares: 0, acres: 0, sqMeters: 0 };
+    }
     const hectares = sqMeters / 10000;
     const acres = sqMeters / 4046.8564224;
 
     return {
       sqMeters: Math.round(sqMeters * 100) / 100,
-      hectares: Math.round(hectares * 100) / 100,
-      acres: Math.round(acres * 100) / 100
+      hectares: Math.round(hectares * 10000) / 10000,
+      acres: Math.round(acres * 10000) / 10000
     };
   } catch (error) {
     console.error('Error calculating polygon area:', error);

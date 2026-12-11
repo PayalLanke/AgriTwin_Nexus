@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 import uuid
 from datetime import datetime
 
@@ -15,7 +16,7 @@ def register_farmer(user_in: UserRegister, db: Session = Depends(get_db)):
     Register a new farmer account and store in persistent database
     """
     try:
-        existing = db.query(User).filter(User.email.lower() == user_in.email.lower()).first()
+        existing = db.query(User).filter(func.lower(User.email) == user_in.email.lower()).first()
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -47,7 +48,7 @@ def login_farmer(credentials: UserLogin, db: Session = Depends(get_db)):
     Login farmer against registered database credentials
     """
     try:
-        db_user = db.query(User).filter(User.email.lower() == credentials.email.lower()).first()
+        db_user = db.query(User).filter(func.lower(User.email) == credentials.email.lower()).first()
         if db_user and db_user.hashed_password == credentials.password:
             return {
                 "access_token": f"jwt_token_{db_user.id}_{int(datetime.utcnow().timestamp())}",
@@ -92,7 +93,7 @@ def update_farmer_profile(user_id: str, profile_in: UserProfileUpdate, db: Sessi
     try:
         db_user = db.query(User).filter(User.id == user_id).first()
         if not db_user and profile_in.email:
-            db_user = db.query(User).filter(User.email.lower() == profile_in.email.lower()).first()
+            db_user = db.query(User).filter(func.lower(User.email) == profile_in.email.lower()).first()
 
         if not db_user:
             # Create if user record is missing in DB

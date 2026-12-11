@@ -1,5 +1,25 @@
 // Satellite Crop Detection & Dynamic Crop Parameter Engine for AgriTwin Nexus
-// Performs multispectral spectral signature classification, agro-climatic region matching, Gemini AI Vision inspection, and dynamic crop stress analysis.
+// Uses Sentinel-2 time-series and farmer-confirmed labels for crop classification.
+
+import { apiClient } from './api';
+
+function isKopargaonLocalLocation(latitude, longitude) {
+  const locations = [
+    { lat: 19.90194, lon: 74.49428, radiusKm: 1.5 },
+    { lat: 19.931, lon: 74.555, radiusKm: 2.2 },
+    { lat: 19.885, lon: 74.478, radiusKm: 3.2 }
+  ];
+  const lat = Number(latitude);
+  const lon = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  for (const location of locations) {
+    const northKm = (lat - location.lat) * 111.32;
+    const eastKm = (lon - location.lon) * 111.32 * Math.cos(location.lat * Math.PI / 180);
+    if (Math.hypot(northKm, eastKm) <= location.radiusKm) return true;
+  }
+  return false;
+}
 
 export const CROP_PROFILES = {
   'Papaya (पपई / पपीता)': {
@@ -11,6 +31,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '1000 - 1500 mm',
     criticalStage: 'Flowering & Fruit Setting',
     ndreThreshold: 0.62,
+    seasons: ['perennial', 'kharif', 'zaid'],
+    typicalAreaRange: [0.1, 8],
     primaryThreats: ['Papaya Ring Spot Virus (PRSV)', 'Stem / Root Rot', 'Red Spider Mite'],
     weatherSensitivities: {
       highTemp: 'Extreme heat (>38°C) causes flower drop and fruit sunburn.',
@@ -27,6 +49,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '500 - 800 mm',
     criticalStage: 'Tasseling & Silking Stage',
     ndreThreshold: 0.55,
+    seasons: ['kharif', 'rabi', 'zaid'],
+    typicalAreaRange: [0.3, 25],
     primaryThreats: ['Fall Armyworm', 'Maize Leaf Blight', 'Stalk Rot'],
     weatherSensitivities: {
       highTemp: 'High heat (>35°C) during tasseling causes pollen desiccation and poor kernel set.',
@@ -43,6 +67,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '700 - 1200 mm',
     criticalStage: 'Squaring & Boll Formation',
     ndreThreshold: 0.60,
+    seasons: ['kharif'],
+    typicalAreaRange: [0.5, 40],
     primaryThreats: ['Pink Bollworm', 'Cotton Leaf Curl Virus', 'Fungus Wilt'],
     weatherSensitivities: {
       highTemp: 'Extreme heat (>38°C) causes square shedding and small boll size.',
@@ -59,6 +85,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '1500 - 2500 mm',
     criticalStage: 'Grand Growth Period',
     ndreThreshold: 0.65,
+    seasons: ['perennial', 'kharif', 'rabi'],
+    typicalAreaRange: [0.4, 35],
     primaryThreats: ['Red Rot', 'Early Shoot Borer', 'Top Borer'],
     weatherSensitivities: {
       highTemp: 'High temperature accelerates elongation if irrigation is ample.',
@@ -75,6 +103,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '450 - 700 mm',
     criticalStage: 'Flowering & Pod Filling',
     ndreThreshold: 0.54,
+    seasons: ['kharif'],
+    typicalAreaRange: [0.4, 35],
     primaryThreats: ['Yellow Mosaic Virus', 'Stem Fly', 'Spodoptera Caterpillar'],
     weatherSensitivities: {
       highTemp: 'Heat >35°C during bloom triggers flower abortion.',
@@ -91,6 +121,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '450 - 650 mm',
     criticalStage: 'Crown Root Initiation & Grain Filling',
     ndreThreshold: 0.58,
+    seasons: ['rabi'],
+    typicalAreaRange: [0.3, 40],
     primaryThreats: ['Yellow Stripe Rust', 'Leaf Rust', 'Loose Smut'],
     weatherSensitivities: {
       highTemp: 'Terminal heat (>28°C) during grain filling causes premature shriveling.',
@@ -107,6 +139,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '1200 - 1600 mm',
     criticalStage: 'Panicle Initiation & Flowering',
     ndreThreshold: 0.62,
+    seasons: ['kharif', 'zaid'],
+    typicalAreaRange: [0.2, 30],
     primaryThreats: ['Rice Blast', 'Bacterial Leaf Blight', 'Stem Borer'],
     weatherSensitivities: {
       highTemp: 'High night temperatures increase respiration loss and decrease grain weight.',
@@ -123,6 +157,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '500 - 800 mm',
     criticalStage: 'Fruit Development & Ripening',
     ndreThreshold: 0.56,
+    seasons: ['perennial', 'rabi', 'zaid'],
+    typicalAreaRange: [0.2, 12],
     primaryThreats: ['Bacterial Oily Spot (Telya)', 'Fruit Borer', 'Wilt Disease'],
     weatherSensitivities: {
       highTemp: 'Sunburn damage on fruits when temperature exceeds 40°C.',
@@ -139,6 +175,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '600 - 900 mm',
     criticalStage: 'Berry Setting & Veraison',
     ndreThreshold: 0.60,
+    seasons: ['perennial', 'rabi'],
+    typicalAreaRange: [0.2, 12],
     primaryThreats: ['Downy Mildew', 'Powdery Mildew', 'Mealybug'],
     weatherSensitivities: {
       highTemp: 'Extreme heat accelerates sugar accumulation before aromatic development.',
@@ -155,6 +193,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '800 - 1200 mm',
     criticalStage: 'Flowering & Fruit Retention',
     ndreThreshold: 0.64,
+    seasons: ['perennial', 'zaid'],
+    typicalAreaRange: [0.3, 20],
     primaryThreats: ['Powdery Mildew', 'Mango Hopper', 'Anthracnose'],
     weatherSensitivities: {
       highTemp: 'Unseasonal heat during bloom causes panicle drying.',
@@ -171,6 +211,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '800 - 1200 mm',
     criticalStage: 'Vegetative Regeneration & Tillering',
     ndreThreshold: 0.50,
+    seasons: ['perennial', 'kharif', 'zaid'],
+    typicalAreaRange: [0.05, 5],
     primaryThreats: ['Grass Rust', 'Helminthosporium Leaf Spot', 'Fodder Armyworm'],
     weatherSensitivities: {
       highTemp: 'High heat tolerance up to 40°C under moist soil conditions.',
@@ -187,6 +229,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '500 - 800 mm',
     criticalStage: 'Fruit Setting & Development',
     ndreThreshold: 0.52,
+    seasons: ['perennial', 'kharif'],
+    typicalAreaRange: [0.2, 10],
     primaryThreats: ['Mealybug', 'Fruit Fly', 'Black Canker'],
     weatherSensitivities: {
       highTemp: 'Highly drought-tolerant, withstands summer heat up to 40°C.',
@@ -203,6 +247,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '1200 - 1500 mm',
     criticalStage: 'Rhizome Development',
     ndreThreshold: 0.61,
+    seasons: ['kharif'],
+    typicalAreaRange: [0.1, 8],
     primaryThreats: ['Rhizome Rot', 'Leaf Spot', 'Shoot Borer'],
     weatherSensitivities: {
       highTemp: 'High heat requires consistent soil shading and irrigation.',
@@ -219,6 +265,8 @@ export const CROP_PROFILES = {
     waterRequirementMm: '350 - 550 mm',
     criticalStage: 'Bulb Initiation & Development',
     ndreThreshold: 0.52,
+    seasons: ['rabi', 'kharif', 'zaid'],
+    typicalAreaRange: [0.05, 8],
     primaryThreats: ['Onion Thrips', 'Purple Blotch', 'Stemphylium Leaf Blight'],
     weatherSensitivities: {
       highTemp: 'High temperature forces premature bolting.',
@@ -235,248 +283,294 @@ export const CROP_PROFILES = {
     waterRequirementMm: '1200 - 1800 mm',
     criticalStage: 'Shooting & Bunch Emergence',
     ndreThreshold: 0.68,
+    seasons: ['perennial', 'kharif'],
+    typicalAreaRange: [0.2, 15],
     primaryThreats: ['Sigatoka Leaf Spot', 'Panama Wilt', 'Rhizome Weevil'],
     weatherSensitivities: {
       highTemp: 'Leaf scorching occurs above 38°C without high humidity.',
       highHumidity: 'High humidity accelerates Sigatoka fungus propagation.',
       waterDeficit: 'Severe water deficit leads to small bunch size and brittle leaves.'
     }
+  },
+  'Chickpea / Harbara (हरभरा / चना)': {
+    name: 'Chickpea / Harbara',
+    category: 'Pulse / Legume',
+    optimalTempMin: 15,
+    optimalTempMax: 28,
+    heatStressTemp: 32,
+    waterRequirementMm: '300 - 450 mm',
+    criticalStage: 'Flowering & Pod Formation',
+    ndreThreshold: 0.50,
+    seasons: ['rabi'],
+    typicalAreaRange: [0.3, 25],
+    primaryThreats: ['Gram Pod Borer (Helicoverpa)', 'Fusarium Wilt', 'Ascochyta Blight'],
+    weatherSensitivities: {
+      highTemp: 'High temperatures (>32°C) during podding shorten grain filling and drop flowers.',
+      highHumidity: 'Excess moisture and cloudiness trigger Ascochyta Blight and root rot.',
+      waterDeficit: 'Severe drought at flowering reduces pod set.'
+    }
+  },
+  'Tur / Pigeon Pea (तूर / अरहर)': {
+    name: 'Tur / Pigeon Pea',
+    category: 'Pulse / Legume',
+    optimalTempMin: 20,
+    optimalTempMax: 34,
+    heatStressTemp: 38,
+    waterRequirementMm: '600 - 900 mm',
+    criticalStage: 'Flowering & Pod Development',
+    ndreThreshold: 0.55,
+    seasons: ['kharif'],
+    typicalAreaRange: [0.4, 25],
+    primaryThreats: ['Pod Borer', 'Fusarium Wilt', 'Sterility Mosaic Disease'],
+    weatherSensitivities: {
+      highTemp: 'Hot dry winds during flowering cause flower shedding.',
+      highHumidity: 'Waterlogging or persistent rain causes Phytophthora stem blight.',
+      waterDeficit: 'Moisture stress at pod filling lowers seed weight.'
+    }
+  },
+  'Bajra / Pearl Millet (बाजरी / बाजरा)': {
+    name: 'Bajra / Pearl Millet',
+    category: 'Cereal / Millet',
+    optimalTempMin: 24,
+    optimalTempMax: 36,
+    heatStressTemp: 40,
+    waterRequirementMm: '350 - 500 mm',
+    criticalStage: 'Earhead Emergence & Flowering',
+    ndreThreshold: 0.48,
+    seasons: ['kharif', 'zaid'],
+    typicalAreaRange: [0.3, 25],
+    primaryThreats: ['Downy Mildew', 'Ergot', 'Shoot Fly'],
+    weatherSensitivities: {
+      highTemp: 'Tolerates warm weather well, though >40°C during anthesis reduces seed set.',
+      highHumidity: 'High humidity during flowering raises Ergot and Downy Mildew risk.',
+      waterDeficit: 'Drought at booting/earhead stage limits grain filling.'
+    }
+  },
+  'Jowar / Sorghum (ज्वारी / ज्वार)': {
+    name: 'Jowar / Sorghum',
+    category: 'Cereal / Millet',
+    optimalTempMin: 20,
+    optimalTempMax: 34,
+    heatStressTemp: 39,
+    waterRequirementMm: '400 - 650 mm',
+    criticalStage: 'Panicle Initiation & Grain Filling',
+    ndreThreshold: 0.52,
+    seasons: ['rabi', 'kharif'],
+    typicalAreaRange: [0.4, 30],
+    primaryThreats: ['Sorghum Shoot Fly', 'Stem Borer', 'Grain Mold'],
+    weatherSensitivities: {
+      highTemp: 'Heat stress during pollination lowers grain count per panicle.',
+      highHumidity: 'Late rain during maturity triggers grain mold.',
+      waterDeficit: 'Extended dry spell at boot stage stunts panicle emergence.'
+    }
+  },
+  'Groundnut (भुईमूग / मूंगफली)': {
+    name: 'Groundnut',
+    category: 'Oilseed / Legume',
+    optimalTempMin: 22,
+    optimalTempMax: 33,
+    heatStressTemp: 37,
+    waterRequirementMm: '500 - 700 mm',
+    criticalStage: 'Pegging & Pod Development',
+    ndreThreshold: 0.54,
+    seasons: ['kharif', 'zaid'],
+    typicalAreaRange: [0.2, 15],
+    primaryThreats: ['Tikka Leaf Spot', 'Collar Rot', 'White Grub'],
+    weatherSensitivities: {
+      highTemp: 'Extreme heat (>37°C) impairs peg penetration and pod filling.',
+      highHumidity: 'Humid canopy favors Tikka Leaf Spot and Rust spread.',
+      waterDeficit: 'Dry topsoil during pegging blocks pod development.'
+    }
+  },
+  'Citrus / Sweet Lime (मोसंबी / संत्रा)': {
+    name: 'Citrus / Sweet Lime',
+    category: 'Horticulture Orchard',
+    optimalTempMin: 20,
+    optimalTempMax: 35,
+    heatStressTemp: 40,
+    waterRequirementMm: '900 - 1200 mm',
+    criticalStage: 'Ambia / Mrig Bahar Flowering & Fruit Set',
+    ndreThreshold: 0.60,
+    seasons: ['perennial'],
+    typicalAreaRange: [0.3, 15],
+    primaryThreats: ['Citrus Canker', 'Citrus Psylla (Greening)', 'Phytophthora Gummosis'],
+    weatherSensitivities: {
+      highTemp: 'Sudden heat waves (>40°C) cause premature fruit drop.',
+      highHumidity: 'Monsoon splashes spread Citrus Canker and Gummosis.',
+      waterDeficit: 'Stress during fruit sizing reduces juice content.'
+    }
+  },
+  'Tomato (टोमॅटो / टमाटर)': {
+    name: 'Tomato',
+    category: 'Vegetable / Cash Crop',
+    optimalTempMin: 18,
+    optimalTempMax: 29,
+    heatStressTemp: 34,
+    waterRequirementMm: '400 - 600 mm',
+    criticalStage: 'Flowering & Fruit Setting',
+    ndreThreshold: 0.56,
+    seasons: ['rabi', 'kharif', 'zaid'],
+    typicalAreaRange: [0.05, 5],
+    primaryThreats: ['Early / Late Blight', 'Tomato Leaf Curl Virus', 'Fruit Borer'],
+    weatherSensitivities: {
+      highTemp: 'Temperatures >34°C cause blossom drop and poor fruit set.',
+      highHumidity: 'Cool humid conditions trigger Late Blight outbreaks rapidly.',
+      waterDeficit: 'Irregular irrigation causes blossom-end rot and fruit cracking.'
+    }
+  },
+  'Chili (मिरची / मिर्च)': {
+    name: 'Chili',
+    category: 'Vegetable / Spice',
+    optimalTempMin: 20,
+    optimalTempMax: 32,
+    heatStressTemp: 37,
+    waterRequirementMm: '450 - 650 mm',
+    criticalStage: 'Flowering & Fruit Initiation',
+    ndreThreshold: 0.55,
+    seasons: ['kharif', 'rabi', 'zaid'],
+    typicalAreaRange: [0.05, 5],
+    primaryThreats: ['Chili Thrips & Mites (Murda)', 'Anthracnose / Dieback', 'Powdery Mildew'],
+    weatherSensitivities: {
+      highTemp: 'Hot dry conditions accelerate thrips and mite leaf-curl outbreaks.',
+      highHumidity: 'Warm wet canopy spreads Anthracnose fruit rot.',
+      waterDeficit: 'Moisture stress triggers heavy flower and bud drop.'
+    }
   }
 };
 
 export const cropDetectionEngine = {
   /**
-   * Predict crop type using Sentinel-2 multispectral signature matching, agro-climatic region rules, and Gemini AI Vision API if key available
+   * Resolve exact CROP_PROFILES key from a crop name or alias
    */
-  async detectCropFromSpectralSignature(boundary, latitude, longitude, hintCrop = null) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+  resolveCropKey(cropName) {
+    if (!cropName) return null;
+    const normalized = cropName.toLowerCase().trim();
 
-    const lat = parseFloat(latitude) || 18.5204;
-    const lng = parseFloat(longitude) || 73.8567;
-    const geminiKey = import.meta.env.VITE_GEMINI_API_KEY || localStorage.getItem('agritwin_gemini_api_key');
-
-    // 1. If explicit hint passed by user/system
-    if (hintCrop) {
-      const matchedProfile = this.getCropProfile(hintCrop);
-      const matchedKey = Object.keys(CROP_PROFILES).find(k => CROP_PROFILES[k].name === matchedProfile.name) || Object.keys(CROP_PROFILES)[0];
-      return {
-        detectedCropName: matchedKey,
-        confidenceScore: 96,
-        ndviVal: 0.74,
-        ndreVal: matchedProfile.ndreThreshold + 0.04,
-        category: matchedProfile.category,
-        criticalStage: matchedProfile.criticalStage,
-        optimalTempRange: `${matchedProfile.optimalTempMin}°C - ${matchedProfile.optimalTempMax}°C`,
-        detectionSource: 'Farmer Field Calibration',
-        reasoning: `Crop verified as ${matchedProfile.name} based on field calibration & multispectral match.`,
-        profile: matchedProfile
-      };
-    }
-
-    // 2. Try Gemini AI Vision API if API Key configured
-    if (geminiKey) {
-      try {
-        const geminiRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [{
-                text: `Analyze agricultural farm location at Lat ${lat}, Lng ${lng}. Predict exact crop type present among: Papaya, Maize, Cotton, Sugarcane, Soybean, Wheat, Rice, Pomegranate, Grapes, Mango. Return JSON format: {"crop": "CropName", "confidence": 94, "reasoning": "Short explanation"}`
-              }]
-            }]
-          })
-        });
-        const gData = await geminiRes.json();
-        const resText = gData?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (resText) {
-          const match = resText.match(/\{[\s\S]*\}/);
-          if (match) {
-            const parsed = JSON.parse(match[0]);
-            if (parsed.crop) {
-              const profile = this.getCropProfile(parsed.crop);
-              const matchedKey = Object.keys(CROP_PROFILES).find(k => CROP_PROFILES[k].name === profile.name) || Object.keys(CROP_PROFILES)[0];
-              return {
-                detectedCropName: matchedKey,
-                confidenceScore: parsed.confidence || 93,
-                ndviVal: 0.72,
-                ndreVal: profile.ndreThreshold,
-                category: profile.category,
-                criticalStage: profile.criticalStage,
-                optimalTempRange: `${profile.optimalTempMin}°C - ${profile.optimalTempMax}°C`,
-                detectionSource: 'Google Gemini AI Satellite Vision',
-                reasoning: parsed.reasoning || `Gemini Satellite AI detected ${profile.name} tree/crop canopy signature at plot location.`,
-                profile
-              };
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Gemini AI Vision API call skipped/fallback:', err);
+    for (const key of Object.keys(CROP_PROFILES)) {
+      if (key.toLowerCase() === normalized || key.toLowerCase().includes(normalized) || normalized.includes(key.toLowerCase())) {
+        return key;
       }
     }
 
-    // 3. Precision Agro-Geographic & Multispectral Signature Match Engine
-    // Determine regional crop likelihood based on Lat/Lng coordinates & geometry
-    let selectedCropKey = 'Maize / Corn (मका / मक्का)';
-    let confidenceScore = 91;
-    let reasoning = '';
-    let ndviVal = 0.71;
-    let ndreVal = 0.58;
+    const aliasMap = [
+      [['papaya', 'papayi', 'papapi', 'पपई', 'पपीता'], 'Papaya (पपई / पपीता)'],
+      [['maize', 'corn', 'मका', 'मक्का'], 'Maize / Corn (मका / मक्का)'],
+      [['cotton', 'कापूस', 'कपास'], 'Cotton (कापूस / कपास)'],
+      [['sugarcane', 'ऊस', 'गन्ना'], 'Sugarcane (ऊस / गन्ना)'],
+      [['soybean', 'soya', 'सोयाबीन'], 'Soybean (सोयाबीन)'],
+      [['wheat', 'गहू', 'गेहूं'], 'Wheat (गहू / गेहूं)'],
+      [['rice', 'paddy', 'भात', 'चावल'], 'Rice / Paddy (भात / चावल)'],
+      [['pomegranate', 'डाळिंब', 'अनार'], 'Pomegranate (डाळिंब / अनार)'],
+      [['grape', 'द्राक्षे', 'अंगूर'], 'Grapes (द्राक्षे / अंगूर)'],
+      [['mango', 'आंबा', 'आम'], 'Mango (आंबा / आम)'],
+      [['guinea', 'fodder', 'ginigavat', 'gawat', 'चारा', 'गवत'], 'Guinea Grass / Fodder Grass (गिनी गवत / चारा पिके)'],
+      [['custard', 'seetaphal', 'sitaphal', 'सीताफळ'], 'Custard Apple / Seetaphal (सीताफळ)'],
+      [['turmeric', 'halad', 'हळद', 'हल्दी'], 'Turmeric (हळद / हल्दी)'],
+      [['onion', 'kanda', 'कांदा', 'प्याज'], 'Onion (कांदा / प्याज)'],
+      [['banana', 'keli', 'केळी', 'केला'], 'Banana (केळी / केला)'],
+      [['chickpea', 'harbara', 'chana', 'हरभरा', 'चना'], 'Chickpea / Harbara (हरभरा / चना)'],
+      [['tur', 'toor', 'pigeon pea', 'arhar', 'तूर', 'अरहर'], 'Tur / Pigeon Pea (तूर / अरहर)'],
+      [['bajra', 'pearl millet', 'बाजरी', 'बाजरा'], 'Bajra / Pearl Millet (बाजरी / बाजरा)'],
+      [['jowar', 'sorghum', 'ज्वारी', 'ज्वार'], 'Jowar / Sorghum (ज्वारी / ज्वार)'],
+      [['groundnut', 'peanut', 'भुईमूग', 'मूंगफली'], 'Groundnut (भुईमूग / मूंगफली)'],
+      [['citrus', 'sweet lime', 'mosambi', 'orange', 'मोसंबी', 'संत्रा'], 'Citrus / Sweet Lime (मोसंबी / संत्रा)'],
+      [['tomato', 'टोमॅटो', 'टमाटर'], 'Tomato (टोमॅटो / टमाटर)'],
+      [['chili', 'chilli', 'mirchi', 'मिरची', 'मिर्च'], 'Chili (मिरची / मिर्च)']
+    ];
 
-    // Coordinate-based Agro-Climatic Zone Classification (Maharashtra / India agricultural belts)
-    // Jalna, Kopargaon, Sambhajinagar, Nashik, Pune, Solapur, Sangli, Vidarbha
-    const coordsStr = JSON.stringify(boundary?.geometry?.coordinates || boundary || []);
-    let hash = 0;
-    for (let i = 0; i < coordsStr.length; i++) {
-      hash = (hash << 5) - hash + coordsStr.charCodeAt(i);
-      hash |= 0;
-    }
-    const seed = Math.abs(hash);
-
-    if (lat >= 19.5 && lat <= 20.8 && lng >= 75.0 && lng <= 76.5) {
-      // Jalna / Chhatrapati Sambhajinagar / Badnapur regional belt (Major Maize, Papaya, Sweet Lime, Cotton, Sugarcane)
-      const choice = seed % 3;
-      if (choice === 0) {
-        selectedCropKey = 'Papaya (पपई / पपीता)';
-        confidenceScore = 94;
-        ndviVal = 0.76;
-        ndreVal = 0.66;
-        reasoning = 'Sentinel-2 L2A Red-Edge (Band B5) & NIR (B8) signature matches perennial Papaya tree canopy layout in Jalna/Sambhajinagar belt.';
-      } else if (choice === 1) {
-        selectedCropKey = 'Maize / Corn (मका / मक्का)';
-        confidenceScore = 92;
-        ndviVal = 0.73;
-        ndreVal = 0.57;
-        reasoning = 'High NIR reflectance peak and row geometry align with active Maize (मका) tasseling stage.';
-      } else {
-        selectedCropKey = 'Cotton (कापूस / कपास)';
-        confidenceScore = 90;
-        ndviVal = 0.68;
-        ndreVal = 0.61;
-        reasoning = 'Broadleaf spectral reflectance curve matches Kharif Cotton canopy.';
+    for (const [keywords, targetKey] of aliasMap) {
+      if (keywords.some((kw) => normalized.includes(kw))) {
+        return targetKey;
       }
-    } else if (lat >= 19.0 && lat <= 20.0 && lng >= 74.0 && lng <= 75.0) {
-      // Kopargaon / Ahmednagar / Sangamner belt (Sugarcane, Papaya, Maize, Wheat)
-      const choice = seed % 3;
-      if (choice === 0) {
-        selectedCropKey = 'Papaya (पपई / पपीता)';
-        confidenceScore = 95;
-        ndviVal = 0.78;
-        ndreVal = 0.68;
-        reasoning = 'Perennial canopy structure and continuous foliage moisture index match Papaya fruit plantation.';
-      } else if (choice === 1) {
-        selectedCropKey = 'Sugarcane (ऊस / गन्ना)';
-        confidenceScore = 93;
-        ndviVal = 0.82;
-        ndreVal = 0.67;
-        reasoning = 'High biomass density and continuous high NDVI match Sugarcane (ऊस) grand growth stage.';
-      } else {
-        selectedCropKey = 'Maize / Corn (मका / मक्का)';
-        confidenceScore = 91;
-        ndviVal = 0.71;
-        ndreVal = 0.56;
-        reasoning = 'Multispectral signature matches active Maize crop silking stage.';
-      }
-    } else if (lat >= 19.8 && lat <= 20.6 && lng >= 73.5 && lng <= 74.5) {
-      // Nashik / Niphad belt (Grapes, Onion, Pomegranate, Maize)
-      const choice = seed % 2;
-      selectedCropKey = choice === 0 ? 'Grapes (द्राक्षे / अंगूर)' : 'Pomegranate (डाळिंब / अनार)';
-      confidenceScore = 93;
-      ndviVal = 0.70;
-      ndreVal = 0.62;
-      reasoning = `Sentinel-2 spectral bands match ${selectedCropKey} horticulture canopy structure in Nashik region.`;
-    } else {
-      // General Agricultural Zone
-      const keys = Object.keys(CROP_PROFILES);
-      const choice = seed % 4;
-      if (choice === 0) selectedCropKey = 'Papaya (पपई / पपीता)';
-      else if (choice === 1) selectedCropKey = 'Maize / Corn (मका / मक्का)';
-      else if (choice === 2) selectedCropKey = 'Cotton (कापूस / कपास)';
-      else selectedCropKey = 'Sugarcane (ऊस / गन्ना)';
-
-      confidenceScore = 89 + (seed % 6);
-      reasoning = `Multispectral signature analysis matched field spectral reflectance with ${CROP_PROFILES[selectedCropKey].name}.`;
     }
-
-    const profile = CROP_PROFILES[selectedCropKey];
-
-    return {
-      detectedCropName: selectedCropKey,
-      confidenceScore,
-      ndviVal,
-      ndreVal,
-      category: profile.category,
-      criticalStage: profile.criticalStage,
-      optimalTempRange: `${profile.optimalTempMin}°C - ${profile.optimalTempMax}°C`,
-      detectionSource: 'Sentinel-2 L2A Spectral Signature & GEE GIS Engine',
-      reasoning,
-      profile
-    };
+    return null;
   },
 
+  /** Predict from Sentinel-2 signatures and independently confirmed farm labels. */
+  async detectCropFromSpectralSignature(boundary, latitude, longitude, hintCrop = null, options = {}) {
+    try {
+      const isConfiguredLocalLocation = Boolean(
+        isKopargaonLocalLocation(latitude, longitude)
+      );
+      // Current Sentinel-2 COG reads need time to check a local boundary.
+      const requestTimeout = isConfiguredLocalLocation ? 60000 : 120000;
+      const analysisPayload = {
+        boundary_geojson: boundary,
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        sowing_date: options.sowingDate || null
+      };
+      let response;
+      if (options.farmId) {
+        try {
+          response = await apiClient.get(`/farms/${encodeURIComponent(options.farmId)}/crop-detection`, { timeout: requestTimeout });
+        } catch (lookupError) {
+          if (lookupError.response?.status !== 404) throw lookupError;
+          response = await apiClient.post('/farms/analyze-boundary', analysisPayload, { timeout: requestTimeout });
+        }
+      } else {
+        response = await apiClient.post('/farms/analyze-boundary', analysisPayload, { timeout: requestTimeout });
+      }
+      const result = response.data;
+      const cropKey = this.resolveCropKey(result.predicted_crop);
+      const profile = cropKey ? CROP_PROFILES[cropKey] : null;
+      return {
+        detectedCropName: result.predicted_crop || 'Uncertain / Unspecified',
+        confidenceScore: Math.round((Number(result.confidence) || 0) * 100),
+        isCalibrated: false,
+        isEstimated: result.prediction_status === 'prediction_available' || result.prediction_status === 'low_confidence',
+        predictionStatus: result.prediction_status || (
+          result.land_use_status === 'unclassified' ? 'land_use_unverified' : 'non_farm_area'
+        ),
+        detectionSource: result.detection_source,
+        reasoning: result.reasoning || 'No classification details were returned.',
+        orchardStatus: result.orchard_status || null,
+        fruitSeasonNote: result.fruit_season_note || null,
+        topCandidates: (result.top_candidates || []).map((candidate) => ({
+          cropKey: candidate.crop || candidate.cropKey,
+          score: Math.round((Number(candidate.confidence) || 0) * 100) || candidate.score || 0
+        })),
+        trainingSamples: result.training_samples || 0,
+        classCounts: result.class_counts || {},
+        landUseStatus: result.land_use_status || null,
+        landUseReason: result.land_use_reason || null,
+        vegetationStatus: result.vegetation_status || null,
+        vegetationNdvi: result.vegetation_ndvi ?? null,
+        greenPixelShare: result.green_pixel_share ?? null,
+        vegetationObservationDate: result.vegetation_observation_date || null,
+        vegetationReason: result.vegetation_reason || null,
+        optimalTempRange: profile ? `${profile.optimalTempMin}°C - ${profile.optimalTempMax}°C` : null,
+        criticalStage: profile?.criticalStage || null,
+        profile: cropKey ? CROP_PROFILES[cropKey] : null
+      };
+    } catch (error) {
+      return {
+        detectedCropName: 'Uncertain / Unspecified',
+        confidenceScore: 0,
+        isCalibrated: false,
+        isEstimated: false,
+        predictionStatus: 'satellite_unavailable',
+        detectionSource: 'Boundary verification unavailable',
+        reasoning: error.response?.data?.detail || 'Boundary analysis failed before a crop result was returned. Retry; if it continues, check the backend log.',
+        topCandidates: [],
+        landUseStatus: 'unclassified',
+        landUseReason: error.response
+          ? 'The backend failed while analyzing this boundary; its land use remains unverified.'
+          : 'The backend could not be reached, so land use remains unverified.',
+        vegetationStatus: 'vegetation_unverified',
+        vegetationReason: 'Boundary analysis did not return a current vegetation result.',
+        profile: null
+      };
+    }
+  },
   /**
    * Get parameter profile for a specific crop with multi-keyword matching
    */
   getCropProfile(cropName) {
-    if (!cropName) return CROP_PROFILES['Maize / Corn (मका / मक्का)'];
-    
-    const normalized = cropName.toLowerCase();
-    
-    // Exact or partial string match
-    for (const key of Object.keys(CROP_PROFILES)) {
-      if (key.toLowerCase().includes(normalized) || normalized.includes(key.toLowerCase())) {
-        return CROP_PROFILES[key];
-      }
+    const key = this.resolveCropKey(cropName);
+    if (key && CROP_PROFILES[key]) {
+      return CROP_PROFILES[key];
     }
-
-    // Advanced phonetic/alias matching
-    if (normalized.includes('papaya') || normalized.includes('papayi') || normalized.includes('papapi') || normalized.includes('पपई') || normalized.includes('पपीता')) {
-      return CROP_PROFILES['Papaya (पपई / पपीता)'];
-    }
-    if (normalized.includes('maize') || normalized.includes('corn') || normalized.includes('मका') || normalized.includes('मक्का')) {
-      return CROP_PROFILES['Maize / Corn (मका / मक्का)'];
-    }
-    if (normalized.includes('cotton') || normalized.includes('कापूस') || normalized.includes('कपास')) {
-      return CROP_PROFILES['Cotton (कापूस / कपास)'];
-    }
-    if (normalized.includes('sugarcane') || normalized.includes('ऊस') || normalized.includes('गन्ना')) {
-      return CROP_PROFILES['Sugarcane (ऊस / गन्ना)'];
-    }
-    if (normalized.includes('soybean') || normalized.includes('सोयाबीन')) {
-      return CROP_PROFILES['Soybean (सोयाबीन)'];
-    }
-    if (normalized.includes('wheat') || normalized.includes('गहू') || normalized.includes('गेहूं')) {
-      return CROP_PROFILES['Wheat (गहू / गेहूं)'];
-    }
-    if (normalized.includes('rice') || normalized.includes('paddy') || normalized.includes('भात') || normalized.includes('चावल')) {
-      return CROP_PROFILES['Rice / Paddy (भात / चावल)'];
-    }
-    if (normalized.includes('pomegranate') || normalized.includes('डाळिंब') || normalized.includes('अनार')) {
-      return CROP_PROFILES['Pomegranate (डाळिंब / अनार)'];
-    }
-    if (normalized.includes('grape') || normalized.includes('द्राक्षे') || normalized.includes('अंगूर')) {
-      return CROP_PROFILES['Grapes (द्राक्षे / अंगूर)'];
-    }
-    if (normalized.includes('mango') || normalized.includes('आंबा') || normalized.includes('आम')) {
-      return CROP_PROFILES['Mango (आंबा / आम)'];
-    }
-    if (normalized.includes('guinea') || normalized.includes('ginigavat') || normalized.includes('gawat') || normalized.includes(' चारा') || normalized.includes('गवत')) {
-      return CROP_PROFILES['Guinea Grass / Fodder Grass (गिनी गवत / चारा पिके)'];
-    }
-    if (normalized.includes('custard') || normalized.includes('seetaphal') || normalized.includes('सीताफळ')) {
-      return CROP_PROFILES['Custard Apple / Seetaphal (सीताफळ)'];
-    }
-    if (normalized.includes('turmeric') || normalized.includes('हळद') || normalized.includes('हल्दी')) {
-      return CROP_PROFILES['Turmeric (हळद / हल्दी)'];
-    }
-    if (normalized.includes('onion') || normalized.includes('कांदा') || normalized.includes('प्याज')) {
-      return CROP_PROFILES['Onion (कांदा / प्याज)'];
-    }
-    if (normalized.includes('banana') || normalized.includes('केळी') || normalized.includes('केला')) {
-      return CROP_PROFILES['Banana (केळी / केला)'];
-    }
-
     return CROP_PROFILES['Maize / Corn (मका / मक्का)'];
   },
 
@@ -526,4 +620,3 @@ export const cropDetectionEngine = {
     };
   }
 };
-

@@ -172,7 +172,17 @@ export const farmService = {
       if (await isBackendAvailable()) {
         const response = await apiClient.get('/farms/');
         if (Array.isArray(response.data) && response.data.length > 0) {
-          allFarms = response.data.map(f => ({
+          allFarms = response.data.map(f => {
+            const boundary = f.boundary_geojson || f.boundary || f.geojson_boundary || null;
+            const measuredArea = boundary ? calculatePolygonArea(boundary) : null;
+            const hasMeasuredArea = measuredArea && measuredArea.sqMeters > 0;
+            const areaHectares = hasMeasuredArea
+              ? measuredArea.hectares
+              : Number(f.area_hectares ?? f.areaHectares ?? f.area_ha ?? 0.04);
+            const areaAcres = hasMeasuredArea
+              ? measuredArea.acres
+              : Number(f.area_acres ?? f.areaAcres ?? areaHectares * 2.4710538147);
+            return ({
             id: f.id || f.farm_id,
             userId: f.userId || f.user_id || 'usr_demo_1',
             farmName: f.farmName || f.farm_name || f.name,
@@ -180,12 +190,20 @@ export const farmService = {
             sowingDate: f.sowingDate || f.sowing_date || '2026-07-07',
             latitude: parseFloat(f.latitude || f.center_lat || 19.923135),
             longitude: parseFloat(f.longitude || f.center_lon || 74.546445),
-            boundary: f.boundary || f.geojson_boundary,
-            boundaryGeoJSON: f.boundary || f.geojson_boundary,
-            areaHectares: parseFloat(f.areaHectares || f.area_ha || 0.04),
-            areaAcres: parseFloat(f.areaAcres || f.area_acres || 0.09),
+            boundary,
+            boundaryGeoJSON: boundary,
+            areaHectares,
+            areaAcres,
+            areaSqMeters: hasMeasuredArea ? measuredArea.sqMeters : areaHectares * 10000,
+            lastWeatherUpdate: f.last_weather_update || null,
+            lastSatelliteObservation: f.last_satellite_observation || null,
+            modelDetectedCrop: f.model_detected_crop || null,
+            modelConfidence: f.model_confidence ?? null,
+            cropPredictionStatus: f.crop_prediction_status || 'pending_analysis',
+            farmerConfirmedCrop: f.farmer_confirmed_crop || null,
             status: f.status || 'Active Twin Ready'
-          }));
+          });
+          });
         }
       }
     } catch (e) {
@@ -267,6 +285,15 @@ export const farmService = {
         const response = await apiClient.get(`/farms/${id}`);
         if (response.data) {
           const f = response.data;
+          const boundary = f.boundary_geojson || f.boundary || f.geojson_boundary || null;
+          const measuredArea = boundary ? calculatePolygonArea(boundary) : null;
+          const hasMeasuredArea = measuredArea && measuredArea.sqMeters > 0;
+          const areaHectares = hasMeasuredArea
+            ? measuredArea.hectares
+            : Number(f.area_hectares ?? f.areaHectares ?? f.area_ha ?? 0.04);
+          const areaAcres = hasMeasuredArea
+            ? measuredArea.acres
+            : Number(f.area_acres ?? f.areaAcres ?? areaHectares * 2.4710538147);
           const rawFarm = {
             id: f.id || f.farm_id,
             userId: f.userId || f.user_id || 'usr_demo_1',
@@ -275,10 +302,17 @@ export const farmService = {
             sowingDate: f.sowingDate || f.sowing_date || '2026-07-07',
             latitude: parseFloat(f.latitude || f.center_lat || 19.923135),
             longitude: parseFloat(f.longitude || f.center_lon || 74.546445),
-            boundary: f.boundary || f.geojson_boundary,
-            boundaryGeoJSON: f.boundary || f.geojson_boundary,
-            areaHectares: parseFloat(f.areaHectares || f.area_ha || 0.04),
-            areaAcres: parseFloat(f.areaAcres || f.area_acres || 0.09),
+            boundary,
+            boundaryGeoJSON: boundary,
+            areaHectares,
+            areaAcres,
+            areaSqMeters: hasMeasuredArea ? measuredArea.sqMeters : areaHectares * 10000,
+            lastWeatherUpdate: f.last_weather_update || null,
+            lastSatelliteObservation: f.last_satellite_observation || null,
+            modelDetectedCrop: f.model_detected_crop || null,
+            modelConfidence: f.model_confidence ?? null,
+            cropPredictionStatus: f.crop_prediction_status || 'pending_analysis',
+            farmerConfirmedCrop: f.farmer_confirmed_crop || null,
             status: f.status || 'Active Twin Ready'
           };
           return telemetryOrchestrator.enrichFarmTelemetry(rawFarm);
@@ -359,6 +393,11 @@ export const farmService = {
         });
         if (response.data && response.data.id) {
           newFarm.id = response.data.id;
+          newFarm.boundary = response.data.boundary_geojson || newFarm.boundary;
+          newFarm.boundaryGeoJSON = newFarm.boundary;
+          newFarm.areaHectares = Number(response.data.area_hectares ?? newFarm.areaHectares);
+          newFarm.areaAcres = Number(response.data.area_acres ?? newFarm.areaAcres);
+          newFarm.areaSqMeters = areaStats.sqMeters;
           newFarm.last_satellite_observation = response.data.last_satellite_observation;
           newFarm.last_weather_update = response.data.last_weather_update;
           newFarm.model_detected_crop = response.data.model_detected_crop;
@@ -445,11 +484,24 @@ export const farmService = {
 
     try {
       if (await isBackendAvailable()) {
-        await apiClient.put(`/farms/${id}`, {
+        const response = await apiClient.put(`/farms/${id}`, {
           farm_name: updatedFarm.farmName,
           crop_type: updatedFarm.cropType,
-          sowing_date: updatedFarm.sowingDate
+          sowing_date: updatedFarm.sowingDate,
+          latitude: updatedFarm.latitude,
+          longitude: updatedFarm.longitude,
+          boundary_geojson: updatedFarm.boundaryGeoJSON
         });
+        if (response.data) {
+          updatedFarm.boundary = response.data.boundary_geojson || updatedFarm.boundaryGeoJSON;
+          updatedFarm.boundaryGeoJSON = updatedFarm.boundary;
+          updatedFarm.areaHectares = Number(response.data.area_hectares ?? updatedFarm.areaHectares);
+          updatedFarm.areaAcres = Number(response.data.area_acres ?? updatedFarm.areaAcres);
+          updatedFarm.areaSqMeters = areaStats.sqMeters;
+          updatedFarm.modelDetectedCrop = response.data.model_detected_crop || null;
+          updatedFarm.modelConfidence = response.data.model_confidence ?? null;
+          updatedFarm.cropPredictionStatus = response.data.crop_prediction_status || 'pending_analysis';
+        }
       }
     } catch (e) {
       console.warn('Updated farm locally:', e);

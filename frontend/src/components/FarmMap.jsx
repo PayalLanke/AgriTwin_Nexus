@@ -318,6 +318,11 @@ export default function FarmMap({
 
   // Detect Farmer's exact real-time GPS Location
   const handleDetectGPS = () => {
+    const isLoopbackHost = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+    if (window.isSecureContext === false && !isLoopbackHost) {
+      setSearchError('GPS requires HTTPS. Open the app at localhost or use an HTTPS address.');
+      return;
+    }
     if (!navigator.geolocation) {
       setSearchError('Geolocation is not supported by your browser.');
       return;
@@ -344,11 +349,18 @@ export default function FarmMap({
         }
         setIsLocatingGPS(false);
       },
-      (err) => {
-        setSearchError('Unable to detect GPS position. Please allow location access or search your village name.');
+      (error) => {
+        const messages = {
+          1: 'Location permission is blocked. Allow location access for this site in your browser settings, then retry.',
+          2: 'Your device could not determine a location. Turn on Location services and try near a window or outdoors.',
+          3: 'Location lookup timed out. Keep Location services on and retry where the GPS signal is clearer.'
+        };
+        setSearchError(messages[error.code] || 'Could not read your device location. Check browser and device location settings, then retry.');
         setIsLocatingGPS(false);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      // Let the browser use Wi-Fi/cell positioning when a precise GPS fix is
+      // unavailable (common indoors and on desktop) instead of timing out.
+      { enableHighAccuracy: false, timeout: 25000, maximumAge: 120000 }
     );
   };
 

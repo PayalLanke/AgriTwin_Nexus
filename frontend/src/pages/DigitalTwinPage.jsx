@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { farmService } from '../services/farmService';
+import { cropDetectionEngine } from '../services/cropDetectionEngine';
 import DigitalTwinCanvas from '../components/DigitalTwinCanvas';
 import FarmMap from '../components/FarmMap';
 import { useLanguage } from '../context/LanguageContext';
@@ -41,6 +42,7 @@ export default function DigitalTwinPage() {
   const [selectedFarm, setSelectedFarm] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isPredictingCrop, setIsPredictingCrop] = useState(false);
   const [error, setError] = useState(null);
 
   const getCropLabel = (crop) => {
@@ -55,9 +57,54 @@ export default function DigitalTwinPage() {
     return crop;
   };
 
+  const getFarmCrop = (farm) => farm?.farmerConfirmedCrop || farm?.farmer_confirmed_crop ||
+    farm?.modelDetectedCrop || farm?.model_detected_crop || farm?.cropType || farm?.crop_type;
+
   useEffect(() => {
     loadFarmsAndSelect();
   }, [id]);
+
+  useEffect(() => {
+    const farm = selectedFarm;
+    const existingPrediction = farm?.modelDetectedCrop || farm?.model_detected_crop;
+    const currentStatus = farm?.cropPredictionStatus || farm?.crop_prediction_status;
+    if (!farm?.boundaryGeoJSON || existingPrediction || (currentStatus && currentStatus !== 'pending_analysis')) {
+      setIsPredictingCrop(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setIsPredictingCrop(true);
+    cropDetectionEngine.detectCropFromSpectralSignature(
+      farm.boundaryGeoJSON,
+      farm.latitude,
+      farm.longitude,
+      null,
+      { sowingDate: farm.sowingDate, farmId: farm.id }
+    ).then((result) => {
+      if (cancelled) return;
+      setIsPredictingCrop(false);
+      const predictedCrop = result.detectedCropName === 'Uncertain / Unspecified'
+        ? null
+        : result.detectedCropName;
+      setSelectedFarm((current) => {
+        if (!current || String(current.id) !== String(farm.id)) return current;
+        return {
+          ...current,
+          modelDetectedCrop: predictedCrop,
+          model_detected_crop: predictedCrop,
+          modelConfidence: result.confidenceScore / 100,
+          model_confidence: result.confidenceScore / 100,
+          cropPredictionStatus: result.predictionStatus,
+          crop_prediction_status: result.predictionStatus,
+          cropDetectionSource: result.detectionSource
+        };
+      });
+    });
+
+    return () => { cancelled = true; };
+  }, [selectedFarm?.id, selectedFarm?.modelDetectedCrop, selectedFarm?.model_detected_crop,
+    selectedFarm?.cropPredictionStatus, selectedFarm?.crop_prediction_status]);
 
   const loadFarmsAndSelect = async () => {
     setIsLoading(true);
@@ -201,7 +248,7 @@ export default function DigitalTwinPage() {
             >
               {farms.map((f) => (
                 <option key={f.id} value={f.id} style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>
-                  {f.farmName} ({getCropLabel(f.cropType)})
+                  {f.farmName} ({getCropLabel(getFarmCrop(f))})
                 </option>
               ))}
             </select>
@@ -230,7 +277,7 @@ export default function DigitalTwinPage() {
               </div>
               <div style={styles.overviewItem}>
                 <span style={styles.overviewLabel}>{t('common_crop')}</span>
-                <span style={styles.overviewValue}>{getCropLabel(selectedFarm.cropType)}</span>
+                <span style={styles.overviewValue}>{getCropLabel(getFarmCrop(selectedFarm))}</span>
               </div>
               <div style={styles.overviewItem}>
                 <span style={styles.overviewLabel}>{t('common_area')}</span>
@@ -260,7 +307,11 @@ export default function DigitalTwinPage() {
           </div>
 
           {/* 4. Main 3D Digital Twin Section */}
-          <DigitalTwinCanvas farm={selectedFarm} onRefresh={handleRefreshData} />
+          <DigitalTwinCanvas
+            farm={selectedFarm}
+            onRefresh={handleRefreshData}
+            isCropPredictionLoading={isPredictingCrop}
+          />
 
           {/* 5. Digital Twin Data Layers Section */}
           <div style={styles.sectionCard}>

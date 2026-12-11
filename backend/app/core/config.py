@@ -1,8 +1,10 @@
 import os
 # pyrefly: ignore [missing-import]
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True)
+
     PROJECT_NAME: str = "AgriTwin Nexus API"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
@@ -20,11 +22,9 @@ class Settings(BaseSettings):
     GEE_PROJECT_ID: str = os.getenv("GEE_PROJECT_ID", "")
     GEE_SERVICE_ACCOUNT: str = os.getenv("GEE_SERVICE_ACCOUNT", "")
     GEE_PRIVATE_KEY: str = os.getenv("GEE_PRIVATE_KEY", "")
+    GEE_SERVICE_ACCOUNT_KEY_FILE: str = os.getenv("GEE_SERVICE_ACCOUNT_KEY_FILE", "")
 
     # Meteorological Weather API Key (OpenWeatherMap / Open-Meteo)
     WEATHER_API_KEY: str = os.getenv("WEATHER_API_KEY", "")
-
-    class Config:
-        case_sensitive = True
 
 settings = Settings()

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import FarmMap from '../components/FarmMap';
 import { farmService, CROP_OPTIONS } from '../services/farmService';
 import { authService } from '../services/authService';
 import { useLanguage } from '../context/LanguageContext';
+import { calculatePolygonArea, getPolygonCenter } from '../utils/geoUtils';
 import {
   ArrowLeft,
   Save,
@@ -14,7 +15,8 @@ import {
   FileText,
   CheckCircle2,
   Code,
-  MapPin
+  MapPin,
+  RefreshCw
 } from 'lucide-react';
 
 import { cropDetectionEngine } from '../services/cropDetectionEngine';
@@ -31,14 +33,68 @@ export default function AddFarmPage() {
   const [longitude, setLongitude] = useState(73.8567);
   const [boundaryGeoJSON, setBoundaryGeoJSON] = useState(null);
   const [detectedCropInfo, setDetectedCropInfo] = useState(null);
+  const [landUseStatus, setLandUseStatus] = useState(null);
+  const [isDetecting, setIsDetecting] = useState(false);
   const [showGeoJsonModal, setShowGeoJsonModal] = useState(false);
 
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const runCropClassifier = async (geojson, latVal, lngVal, hintCropVal = null, sowingDateVal = sowingDate) => {
+    if (!geojson) {
+      setDetectedCropInfo(null);
+      return;
+    }
+    setIsDetecting(true);
+    try {
+      const areaStats = calculatePolygonArea(geojson);
+      const centroid = getPolygonCenter(geojson);
+      const centerLat = centroid?.[0] ?? latVal;
+      const centerLng = centroid?.[1] ?? lngVal;
+      const detection = await cropDetectionEngine.detectCropFromSpectralSignature(
+        geojson,
+        centerLat,
+        centerLng,
+        hintCropVal || null,
+        { sowingDate: sowingDateVal, areaHectares: areaStats.hectares }
+      );
+      setDetectedCropInfo(detection);
+      setLandUseStatus(detection.landUseStatus);
+      return detection;
+    } catch (err) {
+      console.error('Crop detection error:', err);
+      const fallback = {
+        detectedCropName: 'Uncertain / Unspecified',
+        confidenceScore: 0,
+        predictionStatus: 'satellite_unavailable',
+        detectionSource: 'Boundary analysis unavailable',
+        reasoning: err.response?.data?.detail || 'Boundary analysis failed before a crop result was returned. Retry; if it continues, check the backend log.',
+        topCandidates: [],
+        landUseStatus: 'unclassified',
+        landUseReason: err.response
+          ? 'The backend failed while analyzing this boundary; its land use remains unverified.'
+          : 'The backend could not be reached, so land use remains unverified.'
+      };
+      setDetectedCropInfo(fallback);
+      setLandUseStatus('unclassified');
+      return fallback;
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (boundaryGeoJSON) {
+      runCropClassifier(boundaryGeoJSON, latitude, longitude, cropType || null, sowingDate);
+    }
+  }, [sowingDate]);
+
   const handleLocationChange = (newLat, newLng) => {
     setLatitude(newLat);
     setLongitude(newLng);
+    if (boundaryGeoJSON) {
+      runCropClassifier(boundaryGeoJSON, newLat, newLng, cropType || null, sowingDate);
+    }
   };
 
   const handleBoundaryChange = async (geojson) => {
@@ -46,24 +102,39 @@ export default function AddFarmPage() {
     if (error) setError('');
 
     if (geojson) {
-      try {
-        const detection = await cropDetectionEngine.detectCropFromSpectralSignature(geojson, latitude, longitude);
-        setDetectedCropInfo(detection);
-        if (!cropType) {
-          setCropType(detection.detectedCropName);
-        }
-      } catch (err) {
-        console.error('Crop detection error:', err);
+      const centroid = getPolygonCenter(geojson);
+      const centerLat = centroid?.[0] ?? latitude;
+      const centerLng = centroid?.[1] ?? longitude;
+      if (centroid) {
+        setLatitude(Number(centroid[0].toFixed(6)));
+        setLongitude(Number(centroid[1].toFixed(6)));
       }
+      const detection = await runCropClassifier(geojson, centerLat, centerLng, cropType || null, sowingDate);
+      if (detection?.landUseStatus === 'non_farm') {
+        window.alert(detection.landUseReason || 'This boundary is mapped as non-farm land. Crop prediction is unavailable here.');
+      } else if (detection?.landUseStatus === 'unclassified') {
+        window.alert(detection.landUseReason || 'This boundary could not be verified as farmland from public map data.');
+      } else if (['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(detection?.vegetationStatus)) {
+        window.alert(detection.vegetationReason || detection.reasoning || 'Current green vegetation could not be confirmed, so crop identification is unavailable.');
+      }
+    } else {
+      setDetectedCropInfo(null);
+      setLandUseStatus(null);
     }
   };
 
-  const calculatedAreaHa = boundaryGeoJSON?.properties?.areaHectares || 0;
-  const calculatedAreaAcres = boundaryGeoJSON?.properties?.areaAcres || 0;
+  const computedAreaStats = boundaryGeoJSON ? calculatePolygonArea(boundaryGeoJSON) : { hectares: 0, acres: 0 };
+  const calculatedAreaHa = computedAreaStats.hectares;
+  const calculatedAreaAcres = computedAreaStats.acres;
 
   const handleSaveFarm = async (e) => {
     e.preventDefault();
     setError('');
+
+    if (isDetecting) {
+      setError('Wait for the boundary land-use check to finish before saving.');
+      return;
+    }
 
     if (!farmName.trim()) {
       setError(t('farm_name') + ' is required.');
@@ -83,6 +154,10 @@ export default function AddFarmPage() {
     }
     if (!boundaryGeoJSON) {
       setError('Please draw the farm boundary polygon on the map before saving.');
+      return;
+    }
+    if (landUseStatus === 'non_farm') {
+      setError('This boundary is mapped as water or built-up land and cannot be saved as a farm.');
       return;
     }
 
@@ -194,48 +269,157 @@ export default function AddFarmPage() {
                   gap: '0.45rem',
                   boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
                     <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#00d9ff', fontFamily: 'Space Grotesk, sans-serif' }}>
-                      🛰️ SATELLITE SPECTRAL CROP CLASSIFIER
+                      {detectedCropInfo.detectionSource?.startsWith('Configured local crop rule')
+                        ? 'CONFIGURED LOCATION CROP RULE'
+                        : detectedCropInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                          ? 'ORCHARD & FRUIT SEASON ESTIMATE'
+                        : detectedCropInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                          ? 'REGIONAL & SEASONAL ESTIMATE'
+                        : ['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(detectedCropInfo.vegetationStatus)
+                          ? 'SENTINEL-2 VEGETATION CHECK'
+                        : detectedCropInfo.landUseStatus && detectedCropInfo.landUseStatus !== 'farm_candidate'
+                          ? 'LAND-USE SCREENING'
+                          : 'SATELLITE SPECTRAL CROP CLASSIFIER'}
                     </span>
-                    <span style={{ fontSize: '0.725rem', fontWeight: '700', color: '#22e58a', background: 'rgba(34, 229, 138, 0.15)', border: '1px solid rgba(34, 229, 138, 0.3)', padding: '0.15rem 0.55rem', borderRadius: '9999px' }}>
-                      {detectedCropInfo.confidenceScore}% MATCH
+                    <span style={{
+                      fontSize: '0.7rem',
+                      fontWeight: '700',
+                      color: detectedCropInfo.isCalibrated ? '#22e58a' : '#fbbf24',
+                      background: detectedCropInfo.isCalibrated ? 'rgba(34, 229, 138, 0.15)' : 'rgba(251, 191, 36, 0.15)',
+                      border: detectedCropInfo.isCalibrated ? '1px solid rgba(34, 229, 138, 0.3)' : '1px solid rgba(251, 191, 36, 0.3)',
+                      padding: '0.15rem 0.55rem',
+                      borderRadius: '9999px'
+                    }}>
+                      {isDetecting
+                        ? 'CHECKING BOUNDARY...'
+                        : detectedCropInfo.detectionSource?.startsWith('Configured local crop rule')
+                          ? 'LOCAL CROP RULE'
+                        : detectedCropInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                          ? 'SEASONAL ORCHARD ESTIMATE'
+                        : detectedCropInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                          ? 'UNVERIFIED REGIONAL ESTIMATE'
+                        : detectedCropInfo.landUseStatus === 'non_farm'
+                          ? 'NON-FARM AREA'
+                          : detectedCropInfo.landUseStatus === 'unclassified'
+                            ? 'LAND USE UNKNOWN'
+                            : detectedCropInfo.vegetationStatus === 'not_vegetated'
+                              ? 'NO GREEN VEGETATION'
+                              : ['vegetation_inconclusive', 'vegetation_unverified'].includes(detectedCropInfo.vegetationStatus)
+                                ? 'VEGETATION UNKNOWN'
+                            : detectedCropInfo.predictionStatus === 'model_not_trained'
+                                ? 'TRAINING DATA NEEDED'
+                                : detectedCropInfo.predictionStatus === 'satellite_unavailable'
+                                  ? 'SATELLITE OFFLINE'
+                                  : `${detectedCropInfo.confidenceScore}% MODEL CONFIDENCE`}
                     </span>
                   </div>
 
                   <p style={{ margin: 0, fontSize: '0.9rem', color: '#ffffff', fontWeight: '700' }}>
-                    AI Detected Crop: <span style={{ color: '#22e58a' }}>{detectedCropInfo.detectedCropName}</span>
+                    {detectedCropInfo.landUseStatus === 'non_farm'
+                      ? 'Classifier Status: '
+                      : detectedCropInfo.landUseStatus === 'unclassified'
+                        ? 'Unable to classify area: '
+                      : detectedCropInfo.vegetationStatus === 'not_vegetated'
+                        ? 'No crop identified: '
+                      : ['vegetation_inconclusive', 'vegetation_unverified'].includes(detectedCropInfo.vegetationStatus)
+                        ? 'Unable to verify vegetation: '
+                      : detectedCropInfo.detectionSource?.startsWith('Configured local crop rule')
+                        ? 'Location Crop Rule: '
+                      : detectedCropInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                        ? 'Possible orchard crop: '
+                      : detectedCropInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                        ? 'Regional estimate: '
+                        : 'Crop Prediction: '}
+                    <span style={{ color: '#22e58a' }}>{detectedCropInfo.detectedCropName}</span>
                   </p>
 
                   <p style={{ margin: 0, fontSize: '0.775rem', color: '#cbd5e1', lineHeight: '1.4' }}>
                     {detectedCropInfo.reasoning}
                   </p>
 
+                  {detectedCropInfo.fruitSeasonNote && (
+                    <p style={{ margin: 0, fontSize: '0.775rem', color: '#fcd34d', lineHeight: '1.4' }}>
+                      <strong>Fruit season estimate: </strong>{detectedCropInfo.fruitSeasonNote}
+                    </p>
+                  )}
+
+                  {detectedCropInfo.predictionStatus !== 'non_farm_area' && detectedCropInfo.topCandidates?.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.2rem' }}>
+                      {detectedCropInfo.topCandidates.map((cand) => (
+                        <button
+                          key={cand.cropKey}
+                          type="button"
+                          onClick={() => setCropType(cand.cropKey)}
+                          style={{
+                            padding: '0.28rem 0.55rem',
+                            fontSize: '0.7rem',
+                            fontWeight: '600',
+                            borderRadius: '9999px',
+                            background: 'rgba(34, 229, 138, 0.12)',
+                            border: '1px solid rgba(34, 229, 138, 0.35)',
+                            color: '#e2e8f0',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {cand.cropKey.split(' (')[0]} ({cand.score}%)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '0.25rem', paddingTop: '0.45rem', borderTop: '1px solid rgba(255, 255, 255, 0.1)' }}>
                     <span style={{ fontSize: '0.725rem', color: '#94a3b8' }}>
-                      Opt Temp: {detectedCropInfo.optimalTempRange} &bull; Stage: {detectedCropInfo.criticalStage}
+                      {detectedCropInfo.landUseReason || detectedCropInfo.reasoning}
                     </span>
 
-                    <button
-                      type="button"
-                      onClick={() => setCropType(detectedCropInfo.detectedCropName)}
-                      style={{
-                        padding: '0.35rem 0.75rem',
-                        fontSize: '0.75rem',
-                        fontWeight: '700',
-                        borderRadius: '8px',
-                        backgroundColor: '#16a34a',
-                        color: '#ffffff',
-                        border: 'none',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.3rem'
-                      }}
-                    >
-                      <CheckCircle2 size={13} />
-                      Set as Crop
-                    </button>
+                    {detectedCropInfo.detectedCropName !== 'Uncertain / Unspecified'
+                      && detectedCropInfo.landUseStatus !== 'non_farm'
+                      && (detectedCropInfo.isCalibrated ? (
+                      <button
+                        type="button"
+                        onClick={() => runCropClassifier(boundaryGeoJSON, latitude, longitude, null, sowingDate)}
+                        disabled={isDetecting}
+                        style={{
+                          padding: '0.35rem 0.75rem',
+                          fontSize: '0.725rem',
+                          fontWeight: '700',
+                          borderRadius: '8px',
+                          backgroundColor: 'rgba(0, 217, 255, 0.15)',
+                          color: '#00d9ff',
+                          border: '1px solid rgba(0, 217, 255, 0.35)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.3rem'
+                        }}
+                      >
+                        <RefreshCw size={12} />
+                        Suggest Candidates
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCropType(detectedCropInfo.detectedCropName)}
+                        style={{
+                          padding: '0.35rem 0.75rem',
+                          fontSize: '0.75rem',
+                          fontWeight: '700',
+                          borderRadius: '8px',
+                          backgroundColor: '#16a34a',
+                          color: '#ffffff',
+                          border: 'none',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.3rem'
+                        }}
+                      >
+                        <CheckCircle2 size={13} />
+                        Set as Crop
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

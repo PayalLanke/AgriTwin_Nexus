@@ -4,6 +4,7 @@ import { farmService, CROP_OPTIONS } from '../services/farmService';
 import { cropDetectionEngine } from '../services/cropDetectionEngine';
 import FarmMap from '../components/FarmMap';
 import { useLanguage } from '../context/LanguageContext';
+import { riskEngine } from '../services/riskEngine';
 import {
   ArrowLeft,
   Edit2,
@@ -36,6 +37,8 @@ export default function ViewFarmPage() {
   const [selectedCrop, setSelectedCrop] = useState('');
   const [detectedInfo, setDetectedInfo] = useState(null);
   const [isDetecting, setIsDetecting] = useState(false);
+  const [riskSummary, setRiskSummary] = useState(null);
+  const [isRiskAnalyzing, setIsRiskAnalyzing] = useState(false);
 
   useEffect(() => {
     loadFarm();
@@ -49,7 +52,7 @@ export default function ViewFarmPage() {
       if (data) {
         setSelectedCrop(data.cropType);
         if (data.boundary && data.latitude && data.longitude) {
-          runAiDetection(data.boundary, data.latitude, data.longitude);
+          runAiDetection(data.boundary, data.latitude, data.longitude, data.cropType, data.sowingDate, data.areaHectares, data.id);
         }
       }
     } catch (err) {
@@ -59,10 +62,16 @@ export default function ViewFarmPage() {
     }
   };
 
-  const runAiDetection = async (boundary, lat, lng) => {
+  const runAiDetection = async (boundary, lat, lng, cropHint = null, sowingDate = null, areaHectares = null, farmId = null) => {
     setIsDetecting(true);
     try {
-      const res = await cropDetectionEngine.detectCropFromSpectralSignature(boundary, lat, lng);
+      const res = await cropDetectionEngine.detectCropFromSpectralSignature(
+        boundary,
+        lat,
+        lng,
+        cropHint,
+        { sowingDate, areaHectares, farmId }
+      );
       setDetectedInfo(res);
     } catch (err) {
       console.error('AI Detection Error:', err);
@@ -70,6 +79,56 @@ export default function ViewFarmPage() {
       setIsDetecting(false);
     }
   };
+
+  useEffect(() => {
+    const rawWeather = farm?.lastWeatherUpdate;
+    const current = rawWeather?.current;
+    const ndvi = detectedInfo?.vegetationNdvi;
+    const cropName = (detectedInfo?.detectedCropName || '').toLowerCase();
+    const cropSpeciesAvailable = cropName && cropName !== 'uncertain / unspecified' && !cropName.includes('species unverified');
+    if (
+      !detectedInfo ||
+      !cropSpeciesAvailable ||
+      detectedInfo.predictionStatus === 'non_farm_area' ||
+      detectedInfo.vegetationStatus !== 'vegetated' ||
+      ndvi === null || ndvi === undefined || !Number.isFinite(Number(ndvi)) ||
+      rawWeather?.status !== 'available' || !current
+    ) {
+      setRiskSummary(null);
+      setIsRiskAnalyzing(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setIsRiskAnalyzing(true);
+    const riskFarm = {
+      ...farm,
+      cropType: detectedInfo.detectedCropName,
+      model_detected_crop: detectedInfo.detectedCropName
+    };
+    const indices = { current: { NDVI: Number(ndvi) } };
+    const weather = {
+      current: {
+        tempCelsius: current.temperature_c,
+        humidityPercent: current.humidity_percent,
+        rainfallMm: current.rainfall_mm
+      }
+    };
+
+    riskEngine.evaluateFarmRisks(riskFarm, indices, weather)
+      .then((result) => {
+        if (!cancelled) setRiskSummary(result);
+      })
+      .catch((analysisError) => {
+        console.warn('Farm risk screening unavailable:', analysisError);
+        if (!cancelled) setRiskSummary(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsRiskAnalyzing(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [farm, detectedInfo]);
 
   const handleUpdateCrop = async (newCrop) => {
     if (!farm || !newCrop) return;
@@ -81,6 +140,9 @@ export default function ViewFarmPage() {
       });
       setFarm(updated || { ...farm, cropType: newCrop });
       setSelectedCrop(newCrop);
+      if (farm.boundary && farm.latitude && farm.longitude) {
+        runAiDetection(farm.boundary, farm.latitude, farm.longitude, newCrop, farm.sowingDate, farm.areaHectares, farm.id);
+      }
     } catch (err) {
       console.error('Failed to update crop:', err);
     } finally {
@@ -110,6 +172,50 @@ export default function ViewFarmPage() {
         </Link>
       </div>
     );
+  }
+
+  const rawWeather = farm.lastWeatherUpdate?.status === 'available' ? farm.lastWeatherUpdate : null;
+  const currentWeather = rawWeather?.current || null;
+  const ndvi = Number.isFinite(Number(detectedInfo?.vegetationNdvi))
+    && detectedInfo?.vegetationNdvi !== null
+    && detectedInfo?.vegetationNdvi !== undefined
+    ? Number(detectedInfo.vegetationNdvi)
+    : null;
+  const cropSignal = !detectedInfo
+    ? 'Waiting for boundary analysis'
+    : detectedInfo.vegetationStatus !== 'vegetated'
+      ? 'Active vegetation not confirmed'
+      : ndvi === null
+        ? 'NDVI unavailable'
+        : ndvi >= 0.55
+        ? 'Strong green canopy signal'
+        : ndvi >= 0.3
+          ? 'Moderate green canopy signal'
+          : 'Weak green canopy signal';
+  const topRisk = riskSummary?.diseases?.slice().sort((a, b) => b.probability - a.probability)[0] || null;
+  const moduleRecommendations = [];
+  if (detectedInfo?.vegetationStatus === 'vegetated') {
+    moduleRecommendations.push('Green cover is present. Inspect plants directly before treating; NDVI is not a pest or disease diagnosis.');
+  } else if (detectedInfo && detectedInfo.vegetationStatus !== 'vegetated') {
+    moduleRecommendations.push('The latest vegetation check did not confirm active green cover, so crop-specific advice is withheld.');
+  }
+  if (currentWeather) {
+    const currentRain = Number(currentWeather.rainfall_mm || 0);
+    const wind = Number(currentWeather.wind_speed_kmh || 0);
+    const forecastRainRisk = (rawWeather.forecast || []).some((day) => Number(day.rainProbability || 0) >= 70);
+    if (currentRain > 1 || forecastRainRisk) {
+      moduleRecommendations.push('Rain is occurring or likely in the forecast. Recheck conditions before spraying.');
+    } else if (wind > 18) {
+      moduleRecommendations.push('Wind is elevated. Recheck spray drift conditions before spraying.');
+    } else {
+      moduleRecommendations.push('Current rain and wind checks show no immediate spray-weather warning. Follow product labels and field scouting.');
+    }
+  }
+  if (topRisk && topRisk.riskLevel !== 'Low') {
+    moduleRecommendations.push(`Scout for ${topRisk.name} symptoms; this is a weather-based screening signal, not a confirmed diagnosis.`);
+  }
+  if (moduleRecommendations.length === 0) {
+    moduleRecommendations.push('Live weather or vegetation data is not available yet; no field action is inferred.');
   }
 
   return (
@@ -250,22 +356,84 @@ export default function ViewFarmPage() {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontSize: '0.7rem', fontWeight: '800', color: '#00d9ff', fontFamily: 'Space Grotesk, sans-serif' }}>
-                      🛰️ SATELLITE RADAR AI DETECTION
+                      {detectedInfo.detectionSource?.startsWith('Configured local crop rule')
+                        ? 'CONFIGURED LOCATION CROP RULE'
+                        : detectedInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                          ? 'ORCHARD & FRUIT SEASON ESTIMATE'
+                        : detectedInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                          ? 'REGIONAL & SEASONAL ESTIMATE'
+                        : ['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(detectedInfo.vegetationStatus)
+                          ? 'SENTINEL-2 VEGETATION CHECK'
+                        : detectedInfo.landUseStatus && detectedInfo.landUseStatus !== 'farm_candidate'
+                          ? 'LAND-USE SCREENING'
+                          : 'SATELLITE SPECTRAL CROP CLASSIFIER'}
                     </span>
-                    <span style={{ fontSize: '0.7rem', fontWeight: '700', color: '#22e58a', background: 'rgba(34, 229, 138, 0.15)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                      {detectedInfo.confidenceScore}% MATCH
+                    <span style={{
+                      fontSize: '0.7rem',
+                      fontWeight: '700',
+                      color: detectedInfo.isCalibrated ? '#22e58a' : '#fbbf24',
+                      background: detectedInfo.isCalibrated ? 'rgba(34, 229, 138, 0.15)' : 'rgba(251, 191, 36, 0.15)',
+                      padding: '0.1rem 0.4rem',
+                      borderRadius: '4px'
+                    }}>
+                      {isDetecting
+                        ? 'ANALYZING...'
+                        : detectedInfo.detectionSource?.startsWith('Configured local crop rule')
+                          ? 'LOCAL CROP RULE'
+                        : detectedInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                          ? 'SEASONAL ORCHARD ESTIMATE'
+                        : detectedInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                          ? 'UNVERIFIED REGIONAL ESTIMATE'
+                        : detectedInfo.landUseStatus === 'non_farm'
+                          ? 'NON-FARM AREA'
+                        : detectedInfo.landUseStatus === 'unclassified'
+                          ? 'LAND USE UNKNOWN'
+                        : detectedInfo.vegetationStatus === 'not_vegetated'
+                          ? 'NO GREEN VEGETATION'
+                        : ['vegetation_inconclusive', 'vegetation_unverified'].includes(detectedInfo.vegetationStatus)
+                          ? 'VEGETATION UNKNOWN'
+                        : detectedInfo.predictionStatus === 'model_not_trained'
+                          ? 'TRAINING DATA NEEDED'
+                          : detectedInfo.predictionStatus === 'satellite_unavailable'
+                            ? 'SATELLITE OFFLINE'
+                            : detectedInfo.predictionStatus === 'low_confidence'
+                              ? `LOW CONFIDENCE · ${detectedInfo.confidenceScore}%`
+                              : `${detectedInfo.confidenceScore}% MODEL CONFIDENCE`}
                     </span>
                   </div>
 
                   <div style={{ fontSize: '0.825rem', color: '#ffffff', fontWeight: '700' }}>
-                    Spectral Prediction: <span style={{ color: '#22e58a' }}>{detectedInfo.detectedCropName}</span>
+                    {detectedInfo.landUseStatus === 'non_farm'
+                      ? 'Classifier Status: '
+                      : detectedInfo.landUseStatus === 'unclassified'
+                        ? 'Unable to classify area: '
+                      : detectedInfo.vegetationStatus === 'not_vegetated'
+                        ? 'No crop identified: '
+                      : ['vegetation_inconclusive', 'vegetation_unverified'].includes(detectedInfo.vegetationStatus)
+                        ? 'Unable to verify vegetation: '
+                      : detectedInfo.detectionSource?.startsWith('Configured local crop rule')
+                      ? 'Location Crop Rule: '
+                      : detectedInfo.detectionSource?.startsWith('Orchard & Fruit Season Estimate')
+                      ? 'Possible orchard crop: '
+                      : detectedInfo.detectionSource?.startsWith('Regional & Seasonal Crop Estimate')
+                      ? 'Regional estimate: '
+                      : detectedInfo.predictionStatus === 'prediction_available' || detectedInfo.predictionStatus === 'low_confidence'
+                        ? 'Spectral Model Prediction: '
+                      : 'Classifier Status: '}
+                    <span style={{ color: '#22e58a' }}>{detectedInfo.detectedCropName}</span>
                   </div>
 
                   <p style={{ margin: 0, fontSize: '0.75rem', color: '#94a3b8', lineHeight: '1.35' }}>
                     {detectedInfo.reasoning}
                   </p>
 
-                  {farm.cropType !== detectedInfo.detectedCropName && (
+                  {detectedInfo.fruitSeasonNote && (
+                    <p style={{ margin: 0, fontSize: '0.75rem', color: '#fcd34d', lineHeight: '1.35' }}>
+                      <strong>Fruit season estimate: </strong>{detectedInfo.fruitSeasonNote}
+                    </p>
+                  )}
+
+                  {detectedInfo.detectedCropName !== 'Uncertain / Unspecified' && farm.cropType !== detectedInfo.detectedCropName && (
                     <button
                       type="button"
                       onClick={() => handleUpdateCrop(detectedInfo.detectedCropName)}
@@ -352,11 +520,13 @@ export default function ViewFarmPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.4rem' }}>
               <ShieldCheck size={18} color="#22e58a" />
               <span style={{ fontWeight: '700', fontSize: '0.85rem', color: '#22e58a', fontFamily: 'Space Grotesk, sans-serif' }}>
-                GEE Sentinel-2 Pipeline Active
+                {detectedInfo?.vegetationObservationDate
+                  ? 'Public Sentinel-2 Observation Available'
+                  : isDetecting ? 'Checking Sentinel-2 Observation' : 'Sentinel-2 Observation Unavailable'}
               </span>
             </div>
             <p style={{ fontSize: '0.775rem', color: '#94a3b8', margin: 0, lineHeight: '1.45' }}>
-              This farm boundary polygon is registered with the Google Earth Engine ingestion orchestrator. 10m L2A multispectral tiles are synchronized on every Sentinel-2 overpass.
+              The current boundary check reads public Sentinel-2 data for vegetation and NDVI. This view does not claim an Earth Engine ingestion pipeline or use canopy greenness alone to confirm crop species.
             </p>
           </div>
         </div>
@@ -370,7 +540,7 @@ export default function ViewFarmPage() {
               </div>
               <div>
                 <h3 style={styles.sectionHeading}>Spatial Vector Boundary Map</h3>
-                <span style={{ fontSize: '0.725rem', color: '#64748b' }}>Satellite L2A Overlay Mode</span>
+                <span style={{ fontSize: '0.725rem', color: '#64748b' }}>Farm boundary preview</span>
               </div>
             </div>
 
@@ -390,112 +560,133 @@ export default function ViewFarmPage() {
       <div style={styles.digitalTwinSection}>
         <div style={styles.dtSectionHeader}>
           <div>
-            <h2 style={{ fontSize: '1.2rem', margin: 0 }}>Farm Digital Twin Modules</h2>
+            <h2 style={{ fontSize: '1.2rem', margin: 0 }}>Latest Farm Analysis</h2>
             <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', margin: '2px 0 0 0' }}>
-              Status of analytical modules for field boundary: <b>{farm.farmName}</b>
+              Live observations and screening results for <b>{farm.farmName}</b>
             </p>
           </div>
-          <span className="badge badge-coming-soon">Roadmap View</span>
+          <span className="badge badge-primary">{isDetecting ? 'ANALYZING' : 'FIELD SUMMARY'}</span>
         </div>
 
         <div style={styles.moduleCardsGrid}>
-          {/* Card 1: Satellite Monitoring */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Satellite size={18} color="var(--color-teal)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Satellite Monitoring</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Satellite analysis will appear after satellite data integration.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={Satellite}
+            title="Satellite Monitoring"
+            status={isDetecting ? 'ANALYZING' : detectedInfo?.vegetationObservationDate ? 'OBSERVATION' : 'UNAVAILABLE'}
+            tone={detectedInfo?.vegetationObservationDate ? 'green' : 'amber'}
+          >
+            {detectedInfo?.vegetationObservationDate ? (
+              <>
+                <AnalysisMetric label="Sentinel-2 date" value={detectedInfo.vegetationObservationDate} />
+                <AnalysisMetric label="Mean NDVI" value={ndvi === null ? '—' : ndvi.toFixed(2)} />
+                <AnalysisMetric label="Green pixel share" value={detectedInfo.greenPixelShare == null ? '—' : `${Math.round(detectedInfo.greenPixelShare * 100)}%`} />
+                <p style={styles.moduleNote}>Vegetation screen only; it does not identify species.</p>
+              </>
+            ) : (
+              <p style={styles.moduleNote}>{isDetecting ? 'Reading a recent clear Sentinel-2 observation…' : detectedInfo?.vegetationReason || 'No usable Sentinel-2 observation was returned for this boundary.'}</p>
+            )}
+          </AnalysisModuleCard>
 
-          {/* Card 2: Crop Health */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Activity size={18} color="var(--color-primary)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Crop Health</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Crop health analysis will appear after satellite processing.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={Activity}
+            title="Crop Health"
+            status={detectedInfo?.vegetationStatus === 'vegetated' ? 'CANOPY SCREEN' : isDetecting ? 'ANALYZING' : 'NO RESULT'}
+            tone={detectedInfo?.vegetationStatus === 'vegetated' ? 'green' : 'amber'}
+          >
+            <AnalysisMetric label="Crop estimate" value={detectedInfo?.detectedCropName || 'Waiting for prediction'} />
+            <AnalysisMetric label="Canopy signal" value={cropSignal} />
+            <p style={styles.moduleNote}>Based on one current NDVI screen; not a full crop-health or disease diagnosis.</p>
+          </AnalysisModuleCard>
 
-          {/* Card 3: Weather Insights */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <CloudSun size={18} color="var(--color-warning)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Weather Telemetry</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Weather information will appear after weather service integration.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={CloudSun}
+            title="Weather Telemetry"
+            status={currentWeather ? 'OPEN-METEO' : 'UNAVAILABLE'}
+            tone={currentWeather ? 'green' : 'amber'}
+          >
+            {currentWeather ? (
+              <>
+                <AnalysisMetric label="Temperature" value={`${currentWeather.temperature_c}°C`} />
+                <AnalysisMetric label="Humidity" value={`${currentWeather.humidity_percent}%`} />
+                <AnalysisMetric label="Rain now" value={`${currentWeather.rainfall_mm} mm`} />
+                <p style={styles.moduleNote}>Updated {farm.lastWeatherUpdate.last_updated || 'from the current weather feed'}.</p>
+              </>
+            ) : (
+              <p style={styles.moduleNote}>Current weather could not be fetched for this farm location.</p>
+            )}
+          </AnalysisModuleCard>
 
-          {/* Card 4: Risk Analysis */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <ShieldAlert size={18} color="var(--color-error)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Risk Analysis</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Risk analysis will appear after the risk model is integrated.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={ShieldAlert}
+            title="Risk Analysis"
+            status={isRiskAnalyzing ? 'ANALYZING' : riskSummary ? 'RULE-BASED SCREEN' : detectedInfo?.detectedCropName?.toLowerCase().includes('species unverified') ? 'NEEDS CROP SPECIES' : 'NEEDS LIVE DATA'}
+            tone={riskSummary ? 'amber' : 'neutral'}
+          >
+            {riskSummary ? (
+              <>
+                <AnalysisMetric label="Overall screen" value={riskSummary.overallRiskLevel} />
+                <AnalysisMetric label="Main item to scout" value={topRisk?.name || 'No specific concern'} />
+                <p style={styles.moduleNote}>Weather-and-crop rules only; this is not a confirmed pest diagnosis.</p>
+              </>
+            ) : (
+              <p style={styles.moduleNote}>{isRiskAnalyzing ? 'Combining the latest NDVI and farm weather…' : detectedInfo?.detectedCropName?.toLowerCase().includes('species unverified') ? 'Confirm the fruit/crop species before applying a crop-specific risk screen.' : 'Risk screening requires a crop species, a current vegetation observation, and current weather.'}</p>
+            )}
+          </AnalysisModuleCard>
 
-          {/* Card 5: Yield Estimation */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <TrendingUp size={18} color="var(--color-primary)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Yield Estimation</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Yield estimation will appear after the prediction model is integrated.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={TrendingUp}
+            title="Yield Estimation"
+            status="NEEDS HARVEST DATA"
+            tone="neutral"
+          >
+            <p style={styles.moduleNote}>No tonnage is shown: this project has no calibrated yield model or farm harvest history. Crop variety, planting density, and harvest records are needed for a useful estimate.</p>
+          </AnalysisModuleCard>
 
-          {/* Card 6: Recommendations */}
-          <div className="card" style={styles.moduleCard}>
-            <div style={styles.moduleCardHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Sparkles size={18} color="var(--color-teal)" />
-                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Recommendations</h4>
-              </div>
-              <span className="badge badge-coming-soon">Coming Soon</span>
-            </div>
-            <div style={styles.emptyStateContainer}>
-              <p style={styles.emptyStateText}>
-                Agronomic recommendations will appear after analytical engines are active.
-              </p>
-            </div>
-          </div>
+          <AnalysisModuleCard
+            Icon={Sparkles}
+            title="Recommendations"
+            status={moduleRecommendations.length && (currentWeather || detectedInfo) ? 'FIELD SCREEN' : 'NEEDS LIVE DATA'}
+            tone={currentWeather || detectedInfo ? 'green' : 'neutral'}
+          >
+            <ul style={styles.moduleRecommendationList}>
+              {moduleRecommendations.slice(0, 3).map((recommendation, index) => (
+                <li key={`${index}-${recommendation}`}>{recommendation}</li>
+              ))}
+            </ul>
+          </AnalysisModuleCard>
         </div>
       </div>
+    </div>
+  );
+}
+
+function AnalysisModuleCard({ Icon, title, status, tone = 'neutral', children }) {
+  const tones = {
+    green: { color: '#22e58a', background: 'rgba(34, 229, 138, 0.12)', border: '1px solid rgba(34, 229, 138, 0.24)' },
+    amber: { color: '#fbbf24', background: 'rgba(251, 191, 36, 0.12)', border: '1px solid rgba(251, 191, 36, 0.24)' },
+    neutral: { color: '#cbd5e1', background: 'rgba(148, 163, 184, 0.1)', border: '1px solid rgba(148, 163, 184, 0.2)' }
+  };
+  return (
+    <div className="card" style={styles.moduleCard}>
+      <div style={styles.moduleCardHeader}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+          <Icon size={18} color="var(--color-teal)" />
+          <h4 style={{ margin: 0, fontSize: '0.95rem' }}>{title}</h4>
+        </div>
+        <span style={{ ...tones[tone], borderRadius: '999px', fontSize: '0.62rem', fontWeight: 800, padding: '0.22rem 0.48rem', whiteSpace: 'nowrap' }}>
+          {status}
+        </span>
+      </div>
+      <div style={styles.emptyStateContainer}>{children}</div>
+    </div>
+  );
+}
+
+function AnalysisMetric({ label, value }) {
+  return (
+    <div style={styles.moduleMetric}>
+      <span>{label}</span>
+      <strong style={styles.moduleMetricValue}>{value}</strong>
     </div>
   );
 }
@@ -801,5 +992,36 @@ const styles = {
     color: 'var(--color-text-secondary)',
     fontStyle: 'italic',
     margin: 0
+  },
+  moduleMetric: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: '0.75rem',
+    fontSize: '0.78rem',
+    color: '#94a3b8',
+    marginBottom: '0.45rem'
+  },
+  moduleMetricValue: {
+    color: '#e2e8f0',
+    fontWeight: 700,
+    textAlign: 'right',
+    minWidth: 0,
+    overflowWrap: 'anywhere'
+  },
+  moduleNote: {
+    fontSize: '0.76rem',
+    color: '#94a3b8',
+    lineHeight: 1.45,
+    margin: '0.45rem 0 0'
+  },
+  moduleRecommendationList: {
+    margin: 0,
+    paddingLeft: '1.1rem',
+    color: '#cbd5e1',
+    fontSize: '0.76rem',
+    lineHeight: 1.5,
+    display: 'grid',
+    gap: '0.4rem'
   }
 };

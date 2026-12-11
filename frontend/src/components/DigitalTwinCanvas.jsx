@@ -18,7 +18,7 @@ import {
 import DigitalTwin3DScene from './DigitalTwin3DScene';
 import { useLanguage } from '../context/LanguageContext';
 
-export default function DigitalTwinCanvas({ farm, onRefresh }) {
+export default function DigitalTwinCanvas({ farm, onRefresh, isCropPredictionLoading = false }) {
   const { t } = useLanguage();
   const [activeLayer, setActiveLayer] = useState('ndvi'); // 'ndvi' | 'moisture' | 'npk' | 'thermal' | 'sar'
   const [viewMode, setViewMode] = useState('3d'); // '3d' | 'ortho'
@@ -27,7 +27,7 @@ export default function DigitalTwinCanvas({ farm, onRefresh }) {
   const [actionNotice, setActionNotice] = useState(null);
 
   const getCropLabel = (crop) => {
-    if (!crop) return 'Glycine max (Soybean)';
+    if (!crop) return 'Crop not confirmed';
     const normalized = crop.toLowerCase();
     if (normalized.includes('wheat')) return 'Triticum aestivum (Wheat)';
     if (normalized.includes('papaya')) return 'Carica papaya (Papaya)';
@@ -41,8 +41,24 @@ export default function DigitalTwinCanvas({ farm, onRefresh }) {
   const lat = Number(farm?.latitude) || 19.9231;
   const lng = Number(farm?.longitude) || 74.5464;
   const farmName = farm?.farmName || 'Khemnar Farm';
-  const cropType = getCropLabel(farm?.cropType);
-  const growthStage = farm?.cropGrowthStage || 'R3 — Beginning Pod';
+  const confirmedCrop = farm?.farmerConfirmedCrop || farm?.farmer_confirmed_crop;
+  const detectedCrop = farm?.modelDetectedCrop || farm?.model_detected_crop;
+  const selectedCrop = farm?.farmerSelectedCrop || farm?.farmer_selected_crop || farm?.cropType;
+  const cropType = getCropLabel(confirmedCrop || detectedCrop || selectedCrop);
+  const cropStatus = farm?.cropPredictionStatus || farm?.crop_prediction_status || 'pending_analysis';
+  const modelConfidence = farm?.modelConfidence ?? farm?.model_confidence;
+  const cropStatusLabel = isCropPredictionLoading
+    ? 'Analyzing field crop…'
+    : confirmedCrop
+      ? 'Farmer confirmed'
+      : detectedCrop
+        ? (cropStatus === 'low_confidence' || modelConfidence == null || Number(modelConfidence) <= 0
+          ? 'Unverified estimate'
+          : 'Satellite model estimate')
+        : selectedCrop
+          ? 'Farmer selected; not verified'
+          : 'No crop result yet';
+  const growthStage = farm?.cropGrowthStage || 'Unavailable';
 
   // Generate 25 sub-plot grid nodes (5x5 matrix)
   const subPlots = Array.from({ length: 25 }, (_, idx) => {
@@ -270,8 +286,11 @@ export default function DigitalTwinCanvas({ farm, onRefresh }) {
           {/* Cultivar & Growth Info */}
           <div style={styles.cultivarBox}>
             <div style={styles.cultivarRow}>
-              <span style={styles.labelMuted}>Cultivar</span>
+              <span style={styles.labelMuted}>Crop</span>
               <strong style={{ color: '#22e58a' }}>{cropType}</strong>
+            </div>
+            <div className="crop-prediction-status" style={{ color: '#94a3b8', fontSize: '0.7rem', textAlign: 'right', marginTop: '-0.45rem' }}>
+              {cropStatusLabel}
             </div>
             <div style={styles.cultivarRow}>
               <span style={styles.labelMuted}>Growth Stage</span>

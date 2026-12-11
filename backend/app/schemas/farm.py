@@ -44,12 +44,31 @@ class FarmResponse(FarmBase):
 class CropConfirmationRequest(BaseModel):
     confirmed_crop: str = Field(..., example="Papaya (पपई / पपीता)")
 
+class BoundaryAnalysisRequest(BaseModel):
+    boundary_geojson: Dict[str, Any]
+    latitude: float
+    longitude: float
+    sowing_date: Optional[date] = None
+
+
 class CropDetectionResponse(BaseModel):
     predicted_crop: str
     confidence: float
-    prediction_status: str # 'prediction_available' | 'low_confidence' | 'farmer_confirmed' | 'model_not_trained'
+    prediction_status: str # 'prediction_available' | 'low_confidence' | 'satellite_unavailable' | 'model_not_trained'
     number_of_observations: int
     supported_classes: List[str]
+    top_candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    training_samples: int = 0
+    class_counts: Dict[str, int] = Field(default_factory=dict)
+    land_use_status: Optional[str] = None
+    land_use_reason: Optional[str] = None
+    orchard_status: Optional[str] = None
+    fruit_season_note: Optional[str] = None
+    vegetation_status: Optional[str] = None
+    vegetation_ndvi: Optional[float] = None
+    green_pixel_share: Optional[float] = None
+    vegetation_observation_date: Optional[str] = None
+    vegetation_reason: Optional[str] = None
     observation_date: Optional[str] = None
     detection_source: str
     reasoning: Optional[str] = None
