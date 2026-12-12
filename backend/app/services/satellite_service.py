@@ -34,7 +34,13 @@ class SatelliteService:
             "vegetation_status": vegetation.get("vegetation_status"),
             "vegetation_reason": vegetation.get("vegetation_reason"),
             "green_pixel_share": vegetation.get("green_pixel_share"),
-            "data_source": "Sentinel-2 public STAC (Element 84 Earth Search)",
+            "data_source": (
+                f"Sentinel-2 public STAC ({vegetation.get('vegetation_data_source')})"
+                if vegetation.get("vegetation_data_source")
+                else "Sentinel-2 public STAC (Earth Search + Planetary Computer failover)"
+            ),
+            "source_unavailable": vegetation.get("vegetation_source_unavailable", False),
+            "is_stale": vegetation.get("vegetation_is_stale", False),
             "last_updated": datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC"),
         }
 

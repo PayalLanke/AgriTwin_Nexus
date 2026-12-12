@@ -25,6 +25,32 @@ uvicorn app.main:app --reload --port 8000
 ```
 Swagger API documentation available at `http://localhost:8000/docs`.
 
+## Farm email reports and alerts
+
+After a farm is saved, the backend runs crop analysis and fetches the local weather forecast in the background. It emails the account address a farm summary with a PDF attachment. A background job also sends a weather update email to every registered farmer every five minutes by default.
+
+Configure SMTP in `backend/.env` (keep this file private):
+
+```dotenv
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=your-sender@gmail.com
+SMTP_PASSWORD=your-mail-provider-app-password
+SMTP_FROM_EMAIL=your-sender@gmail.com
+SMTP_FROM_NAME=AgriTwin Nexus
+SMTP_USE_SSL=false
+SMTP_USE_TLS=true
+ALERT_INTERVAL_SECONDS=300
+```
+
+Use an app password or provider credential, not your normal mailbox password. The SMTP provider's free quota and sending rules still apply. A five-minute interval sends up to 288 alert emails per account per day; set `ALERT_INTERVAL_SECONDS` higher to reduce volume, or set it to `0` to disable scheduled alerts.
+
+The built-in scheduler runs inside the API process, so use one backend worker while it is enabled. Each additional worker would send its own copy of every scheduled alert.
+
+Farm coordinates inside the app's approximate Maharashtra bounds, or a saved profile state of Maharashtra, select Marathi. Other locations use the farmer's saved app language. Marathi/Hindi PDF text uses a Devanagari TrueType font; Windows Nirmala is detected automatically when available, or set `REPORT_PDF_FONT_PATH` to a Devanagari font path on the server. Without one, the PDF uses English labels while the email remains localized.
+
+The weather forecast includes estimated surface soil temperature/moisture and daily temperature/humidity ranges. It does not provide lab soil NPK/pH measurements, so the email does not prescribe fertilizer or dosage without a soil test and verified crop stage.
+
 ## Satellite spectral crop classifier
 
 The classifier uses cloud-masked Sentinel-2 L2A time-series (B2–B12, NDVI,

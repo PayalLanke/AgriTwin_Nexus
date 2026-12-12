@@ -61,6 +61,7 @@ def login_farmer(credentials: UserLogin, db: Session = Depends(get_db)):
                     "state": db_user.state,
                     "district": db_user.district,
                     "village": db_user.village,
+                    "preferred_language": db_user.preferred_language or "en",
                     "created_at": db_user.created_at.isoformat() if db_user.created_at else datetime.utcnow().isoformat()
                 }
             }
@@ -117,10 +118,17 @@ def update_farmer_profile(user_id: str, profile_in: UserProfileUpdate, db: Sessi
             db_user.district = profile_in.district
         if profile_in.village is not None:
             db_user.village = profile_in.village
+        if profile_in.preferred_language is not None:
+            language = profile_in.preferred_language.lower()
+            if language not in {"en", "hi", "mr"}:
+                raise HTTPException(status_code=422, detail="Language must be en, hi, or mr.")
+            db_user.preferred_language = language
 
         db.commit()
         db.refresh(db_user)
         return db_user
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
         print("Error updating profile in backend:", e)

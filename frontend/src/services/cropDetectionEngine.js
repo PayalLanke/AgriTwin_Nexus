@@ -539,6 +539,9 @@ export const cropDetectionEngine = {
         greenPixelShare: result.green_pixel_share ?? null,
         vegetationObservationDate: result.vegetation_observation_date || null,
         vegetationReason: result.vegetation_reason || null,
+        vegetationSourceUnavailable: result.vegetation_source_unavailable ?? false,
+        vegetationIsStale: result.vegetation_is_stale ?? false,
+        vegetationDataSource: result.vegetation_data_source || null,
         optimalTempRange: profile ? `${profile.optimalTempMin}°C - ${profile.optimalTempMax}°C` : null,
         criticalStage: profile?.criticalStage || null,
         profile: cropKey ? CROP_PROFILES[cropKey] : null

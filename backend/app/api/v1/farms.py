@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
@@ -103,6 +103,33 @@ def _vegetation_unavailable(vegetation: dict):
     }
 
 
+def _catalog_outage_crop_estimate(boundary_geojson: dict, latitude: float, longitude: float, vegetation: dict):
+    """Keep a mapped farm usable with a clearly labeled estimate during catalog outages."""
+    estimate = CropModelService.classify_crop(
+        boundary_geojson,
+        latitude,
+        longitude,
+        farmer_crop_hint=None,
+    )
+    crop = estimate["predicted_crop"]
+    return {
+        **estimate,
+        "confidence": 0.0,
+        "prediction_status": "low_confidence",
+        "number_of_observations": 0,
+        "training_samples": 0,
+        "class_counts": {},
+        "supported_classes": [crop] if crop != "Uncertain / Unspecified" else [],
+        "top_candidates": [],
+        "detection_source": "Regional & seasonal estimate (satellite catalog unavailable)",
+        "reasoning": (
+            f"{vegetation['vegetation_reason']} The boundary is mapped as agricultural land, "
+            f"so {crop} is shown only as a low-confidence regional and seasonal estimate. "
+            "Current vegetation and crop species were not confirmed; check the field before relying on crop-specific advice."
+        ),
+    }
+
+
 def _land_use_needs_vegetation_check(land_use: dict) -> bool:
     return land_use.get("status") in {"farm_candidate", "vegetation_check_required"}
 
@@ -166,23 +193,31 @@ def _calculate_polygon_area_ha(boundary_geojson: dict) -> tuple[float, float]:
     except Exception:
         return 0.0, 0.0
 
+def _send_farm_created_notification(farm_id: str):
+    # Import lazily so email configuration does not affect API startup.
+    from app.core.config import settings
+
+    if not settings.SMTP_HOST or not settings.SMTP_FROM_EMAIL:
+        return
+    from app.services.farm_notification_service import send_farm_created_email
+
+    send_farm_created_email(farm_id)
+
+
 @router.post("", response_model=FarmResponse, status_code=status.HTTP_201_CREATED)
-def create_farm(farm_in: FarmCreate, user_id: Optional[str] = Query("usr_demo_1"), db: Session = Depends(get_db)):
+def create_farm(
+    farm_in: FarmCreate,
+    background_tasks: BackgroundTasks,
+    user_id: Optional[str] = Query("usr_demo_1"),
+    db: Session = Depends(get_db),
+):
     """
-    Register a new farm with GeoJSON boundary polygon, calculate centroid & area,
-    and initialize real weather & Sentinel-2 satellite pipeline.
+    Save the farm immediately and prepare its weather/prediction email in the background.
     """
     ha, acres = _calculate_polygon_area_ha(farm_in.boundary_geojson)
     if ha <= 0:
         raise HTTPException(status_code=422, detail="Draw a valid polygon boundary to calculate farm area.")
 
-    # Initial real satellite & weather observation fetch
-    sat_obs = satellite_service.get_latest_sentinel_observation(
-        farm_in.boundary_geojson, farm_in.latitude, farm_in.longitude
-    )
-    weather_obs = weather_service.get_weather_for_coordinates(
-        farm_in.latitude, farm_in.longitude
-    )
     try:
         db_farm = Farm(
             id=f"farm_{uuid.uuid4().hex[:10]}",
@@ -201,12 +236,13 @@ def create_farm(farm_in: FarmCreate, user_id: Optional[str] = Query("usr_demo_1"
             area_hectares=ha,
             area_acres=acres,
             status="Active Twin Ready",
-            last_satellite_observation=sat_obs,
-            last_weather_update=weather_obs
+            last_satellite_observation=None,
+            last_weather_update=None
         )
         db.add(db_farm)
         db.commit()
         db.refresh(db_farm)
+        background_tasks.add_task(_send_farm_created_notification, db_farm.id)
         return db_farm
     except Exception as e:
         db.rollback()
@@ -337,7 +373,12 @@ def get_crop_detection(farm_id: str, db: Session = Depends(get_db)):
     else:
         vegetation = get_current_vegetation(db_farm.boundary_geojson)
         if vegetation["vegetation_status"] != "vegetated":
-            pred = _vegetation_unavailable(vegetation)
+            if vegetation.get("vegetation_source_unavailable") and land_use.get("status") == "farm_candidate":
+                pred = _catalog_outage_crop_estimate(
+                    db_farm.boundary_geojson, db_farm.latitude, db_farm.longitude, vegetation
+                )
+            else:
+                pred = _vegetation_unavailable(vegetation)
         else:
             land_use = _promote_green_map_inconclusive_boundary(land_use, vegetation)
             if land_use.get("orchard_candidate"):
@@ -370,6 +411,9 @@ def get_crop_detection(farm_id: str, db: Session = Depends(get_db)):
         "green_pixel_share": vegetation["green_pixel_share"] if vegetation else None,
         "vegetation_observation_date": vegetation["vegetation_observation_date"] if vegetation else None,
         "vegetation_reason": vegetation["vegetation_reason"] if vegetation else None,
+        "vegetation_source_unavailable": vegetation.get("vegetation_source_unavailable") if vegetation else None,
+        "vegetation_is_stale": vegetation.get("vegetation_is_stale") if vegetation else None,
+        "vegetation_data_source": vegetation.get("vegetation_data_source") if vegetation else None,
         "observation_date": datetime.utcnow().strftime("%Y-%m-%d"),
         "detection_source": pred["detection_source"],
         "reasoning": pred["reasoning"],
@@ -387,7 +431,12 @@ def analyze_unsaved_boundary(payload: BoundaryAnalysisRequest, db: Session = Dep
     else:
         vegetation = get_current_vegetation(payload.boundary_geojson)
         if vegetation["vegetation_status"] != "vegetated":
-            prediction = _vegetation_unavailable(vegetation)
+            if vegetation.get("vegetation_source_unavailable") and land_use.get("status") == "farm_candidate":
+                prediction = _catalog_outage_crop_estimate(
+                    payload.boundary_geojson, payload.latitude, payload.longitude, vegetation
+                )
+            else:
+                prediction = _vegetation_unavailable(vegetation)
         else:
             land_use = _promote_green_map_inconclusive_boundary(land_use, vegetation)
             if land_use.get("orchard_candidate"):
@@ -415,6 +464,9 @@ def analyze_unsaved_boundary(payload: BoundaryAnalysisRequest, db: Session = Dep
         "green_pixel_share": vegetation["green_pixel_share"] if vegetation else None,
         "vegetation_observation_date": vegetation["vegetation_observation_date"] if vegetation else None,
         "vegetation_reason": vegetation["vegetation_reason"] if vegetation else None,
+        "vegetation_source_unavailable": vegetation.get("vegetation_source_unavailable") if vegetation else None,
+        "vegetation_is_stale": vegetation.get("vegetation_is_stale") if vegetation else None,
+        "vegetation_data_source": vegetation.get("vegetation_data_source") if vegetation else None,
         "matched_features": land_use.get("matched_features", []),
     }
 

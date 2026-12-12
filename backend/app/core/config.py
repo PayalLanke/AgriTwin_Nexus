@@ -27,4 +27,20 @@ class Settings(BaseSettings):
     # Meteorological Weather API Key (OpenWeatherMap / Open-Meteo)
     WEATHER_API_KEY: str = os.getenv("WEATHER_API_KEY", "")
 
+    # Outbound email (SMTP). Leave SMTP_HOST empty to disable email sending.
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "")
+    SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "AgriTwin Nexus")
+    SMTP_USE_SSL: bool = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
+    SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+
+    # Alert checks run every five minutes by default. Set to 0 to disable them.
+    ALERT_INTERVAL_SECONDS: int = int(os.getenv("ALERT_INTERVAL_SECONDS", "300"))
+
+    # Optional Devanagari-capable TrueType font for Hindi/Marathi PDF reports.
+    REPORT_PDF_FONT_PATH: str = os.getenv("REPORT_PDF_FONT_PATH", "")
+
 settings = Settings()

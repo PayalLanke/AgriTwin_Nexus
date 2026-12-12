@@ -18,6 +18,7 @@ class UserProfileUpdate(BaseModel):
     state: Optional[str] = None
     district: Optional[str] = None
     village: Optional[str] = None
+    preferred_language: Optional[str] = None
 
 class UserResponse(BaseModel):
     id: str
@@ -27,6 +28,7 @@ class UserResponse(BaseModel):
     state: Optional[str] = None
     district: Optional[str] = None
     village: Optional[str] = None
+    preferred_language: str = "en"
     created_at: datetime
 
     class Config:

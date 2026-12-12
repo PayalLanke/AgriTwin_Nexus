@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { translations } from '../utils/translations';
+import { authService } from '../services/authService';
 
 const LanguageContext = createContext();
 
@@ -13,6 +14,7 @@ export function LanguageProvider({ children }) {
     if (translations[lang]) {
       setLanguageState(lang);
       localStorage.setItem('agritwin_language', lang);
+      authService.updateLanguage(lang);
     }
   };
 

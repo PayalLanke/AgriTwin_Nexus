@@ -69,6 +69,9 @@ class CropDetectionResponse(BaseModel):
     green_pixel_share: Optional[float] = None
     vegetation_observation_date: Optional[str] = None
     vegetation_reason: Optional[str] = None
+    vegetation_source_unavailable: Optional[bool] = None
+    vegetation_is_stale: Optional[bool] = None
+    vegetation_data_source: Optional[str] = None
     observation_date: Optional[str] = None
     detection_source: str
     reasoning: Optional[str] = None

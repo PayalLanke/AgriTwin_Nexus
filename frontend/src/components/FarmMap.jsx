@@ -317,10 +317,10 @@ export default function FarmMap({
   };
 
   // Detect Farmer's exact real-time GPS Location
-  const handleDetectGPS = () => {
+  const handleDetectGPS = (useHighAccuracy = true) => {
     const isLoopbackHost = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
     if (window.isSecureContext === false && !isLoopbackHost) {
-      setSearchError('GPS requires HTTPS. Open the app at localhost or use an HTTPS address.');
+      setSearchError('Browser location requires a secure connection. Open this app at localhost or through HTTPS.');
       return;
     }
     if (!navigator.geolocation) {
@@ -334,8 +334,15 @@ export default function FarmMap({
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const gpsLat = position.coords.latitude;
-        const gpsLng = position.coords.longitude;
+        const gpsLat = Number(position.coords.latitude);
+        const gpsLng = Number(position.coords.longitude);
+        const accuracy = Number(position.coords.accuracy);
+
+        if (!Number.isFinite(gpsLat) || !Number.isFinite(gpsLng) || Math.abs(gpsLat) > 90 || Math.abs(gpsLng) > 180) {
+          setSearchError('The browser returned invalid coordinates. Check the device location service and retry.');
+          setIsLocatingGPS(false);
+          return;
+        }
 
         if (mapInstanceRef.current) {
           mapInstanceRef.current.setView([gpsLat, gpsLng], 17, { animate: true });
@@ -345,22 +352,28 @@ export default function FarmMap({
               `<b>📍 Your Current Farm GPS Position</b><br>Lat: ${gpsLat.toFixed(5)}<br>Lng: ${gpsLng.toFixed(5)}`
             ).openPopup();
           }
-          setSearchSuccess(`GPS Located! Zoomed in on your exact plot. Tap top-left polygon tool to trace field boundary.`);
+          const accuracyMessage = Number.isFinite(accuracy) && accuracy > 1000
+            ? ` Location is approximate (about ${Math.round(accuracy / 100) / 10} km accuracy).`
+            : ` Accuracy is about ${Math.round(accuracy)} m.`;
+          setSearchSuccess(`Device location found. Zoomed in on the map.${accuracyMessage} Draw your field boundary with the polygon tool.`);
         }
         setIsLocatingGPS(false);
       },
       (error) => {
+        if (useHighAccuracy && error?.code !== 1) {
+          handleDetectGPS(false);
+          return;
+        }
         const messages = {
-          1: 'Location permission is blocked. Allow location access for this site in your browser settings, then retry.',
+          1: 'Location permission is blocked. Allow location access for this site in your browser settings, turn on device Location services, then retry.',
           2: 'Your device could not determine a location. Turn on Location services and try near a window or outdoors.',
           3: 'Location lookup timed out. Keep Location services on and retry where the GPS signal is clearer.'
         };
         setSearchError(messages[error.code] || 'Could not read your device location. Check browser and device location settings, then retry.');
         setIsLocatingGPS(false);
       },
-      // Let the browser use Wi-Fi/cell positioning when a precise GPS fix is
-      // unavailable (common indoors and on desktop) instead of timing out.
-      { enableHighAccuracy: false, timeout: 25000, maximumAge: 120000 }
+      // Try a fresh device fix first; on failure retry with Wi-Fi/cell location.
+      { enableHighAccuracy: useHighAccuracy, timeout: useHighAccuracy ? 15000 : 25000, maximumAge: useHighAccuracy ? 0 : 180000 }
     );
   };
 
@@ -503,7 +516,7 @@ export default function FarmMap({
 
               <button
                 type="button"
-                onClick={handleDetectGPS}
+                onClick={() => handleDetectGPS()}
                 disabled={isLocatingGPS}
                 style={styles.gpsBtn}
                 title="Detect my exact GPS position"

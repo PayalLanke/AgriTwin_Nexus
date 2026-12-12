@@ -118,7 +118,10 @@ export default function AddFarmPage() {
         window.alert(detection.landUseReason || 'This boundary is mapped as non-farm land. Crop prediction is unavailable here.');
       } else if (detection?.landUseStatus === 'unclassified') {
         window.alert(detection.landUseReason || 'This boundary could not be verified as farmland from public map data.');
-      } else if (['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(detection?.vegetationStatus)) {
+      } else if (
+        ['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(detection?.vegetationStatus) &&
+        !(detection?.vegetationSourceUnavailable && detection?.predictionStatus === 'low_confidence' && detection?.landUseStatus === 'farm_candidate')
+      ) {
         window.alert(detection.vegetationReason || detection.reasoning || 'Current green vegetation could not be confirmed, so crop identification is unavailable.');
       }
     } else {

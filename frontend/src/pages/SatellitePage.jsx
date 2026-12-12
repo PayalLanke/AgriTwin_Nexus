@@ -75,7 +75,10 @@ export default function SatellitePage() {
         <div style={styles.cardHead}><Satellite size={19} color="#22e58a" /><div><h2 style={styles.cardHeadH2}>{farm.farmName}</h2><p style={styles.cardHeadP}>{Number(farm.latitude).toFixed(5)}° N, {Number(farm.longitude).toFixed(5)}° E</p></div></div>
         {checking && <p style={styles.muted}>{text.checking}</p>}
         {error && <p role="status" style={styles.error}>{error}</p>}
-        {!checking && !error && !hasObservation && <p style={styles.muted}>{observation?.vegetation_status === 'not_vegetated' ? text.noGreenCover : text.noObservation}</p>}
+        {!checking && !error && !hasObservation && <>
+          <p style={styles.muted}>{observation?.vegetation_status === 'not_vegetated' ? text.noGreenCover : text.noObservation}</p>
+          {observation?.vegetation_reason && <p role="status" style={styles.note}>{observation.vegetation_reason}</p>}
+        </>}
         {hasObservation && <>
           <div style={styles.metrics}>
             <Metric label={text.observation} value={observation.observation_date || '—'} />
@@ -83,6 +86,7 @@ export default function SatellitePage() {
             <Metric label={text.greenShare} value={show(observation.green_pixel_share == null ? null : `${Math.round(observation.green_pixel_share * 100)}%`)} />
           </div>
           <p style={styles.source}>{observation.data_source}</p>
+          {(observation.is_stale || observation.source_unavailable) && observation.vegetation_reason && <p role="status" style={styles.note}>{observation.vegetation_reason}</p>}
           <p style={styles.note}>{observation.vegetation_status === 'vegetated' ? text.vegetationOnly : text.noGreenCover}</p>
         </>}
         <Link to={`/farms/${farm.id}`} style={styles.link}>{text.farmDetails}</Link>

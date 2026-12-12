@@ -13,5 +13,6 @@ class User(Base):
     state = Column(String, nullable=True)
     district = Column(String, nullable=True)
     village = Column(String, nullable=True)
+    preferred_language = Column(String, nullable=False, default="en")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

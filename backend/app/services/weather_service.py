@@ -97,6 +97,8 @@ class WeatherService:
                 "weather_code",
                 "temperature_2m_max",
                 "temperature_2m_min",
+                "relative_humidity_2m_max",
+                "relative_humidity_2m_min",
                 "precipitation_sum",
                 "precipitation_probability_max",
                 "wind_speed_10m_max",
@@ -143,6 +145,8 @@ class WeatherService:
             wmo_codes = daily.get("weather_code", [])
             temp_max  = daily.get("temperature_2m_max", [])
             temp_min  = daily.get("temperature_2m_min", [])
+            humidity_max = daily.get("relative_humidity_2m_max", [])
+            humidity_min = daily.get("relative_humidity_2m_min", [])
             rain_sum  = daily.get("precipitation_sum", [])
             rain_prob = daily.get("precipitation_probability_max", [])
             wind_max  = daily.get("wind_speed_10m_max", [])
@@ -177,7 +181,9 @@ class WeatherService:
                         "date":          fmt_date,
                         "tempMax":       round(temp_max[i], 1) if i < len(temp_max) else None,
                         "tempMin":       round(temp_min[i], 1) if i < len(temp_min) else None,
-                        "humidity":      None,
+                        "humidity":      round((humidity_max[i] + humidity_min[i]) / 2) if i < len(humidity_max) and i < len(humidity_min) and humidity_max[i] is not None and humidity_min[i] is not None else None,
+                        "humidityMax":   int(humidity_max[i]) if i < len(humidity_max) and humidity_max[i] is not None else None,
+                        "humidityMin":   int(humidity_min[i]) if i < len(humidity_min) and humidity_min[i] is not None else None,
                         "rainProbability": int(rp) if rp is not None else None,
                         "rainfallMm":    round(rs, 1) if rs is not None else None,
                         "windMaxKmh":    round(wmax, 1) if wmax is not None else None,

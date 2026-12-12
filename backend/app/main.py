@@ -1,6 +1,9 @@
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from app.core.config import settings
 from app.database.session import engine, Base
 import app.models.user
@@ -15,7 +18,7 @@ try:
     with engine.connect() as conn:
         try:
             # 1. Farms Table Migration
-            columns_farms = [row[1] for row in conn.execute(text("PRAGMA table_info(farms)")).fetchall()]
+            columns_farms = {column["name"] for column in inspect(conn).get_columns("farms")}
             new_cols_farms = [
                 ("farmer_selected_crop", "VARCHAR"),
                 ("model_detected_crop", "VARCHAR"),
@@ -31,12 +34,13 @@ try:
                     print(f"Migrated column '{col_name}' into farms table.")
 
             # 2. Users Table Migration
-            columns_users = [row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()]
+            columns_users = {column["name"] for column in inspect(conn).get_columns("users")}
             new_cols_users = [
                 ("mobile_number", "VARCHAR"),
                 ("state", "VARCHAR"),
                 ("district", "VARCHAR"),
-                ("village", "VARCHAR")
+                ("village", "VARCHAR"),
+                ("preferred_language", "VARCHAR DEFAULT 'en'")
             ]
             for col_name, col_type in new_cols_users:
                 if col_name not in columns_users:
@@ -51,10 +55,29 @@ try:
 except Exception as e:
     print("Database initialization notice:", e)
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    alert_task = None
+    if settings.ALERT_INTERVAL_SECONDS > 0 and settings.SMTP_HOST and settings.SMTP_FROM_EMAIL:
+        from app.services.farm_notification_service import periodic_alert_loop
+
+        alert_task = asyncio.create_task(periodic_alert_loop())
+    try:
+        yield
+    finally:
+        if alert_task:
+            alert_task.cancel()
+            try:
+                await alert_task
+            except asyncio.CancelledError:
+                pass
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="AgriTwin Nexus Platform — Farm Module REST API Service"
+    description="AgriTwin Nexus Platform — Farm Module REST API Service",
+    lifespan=lifespan,
 )
 
 # Configure CORS Middleware for React Frontend

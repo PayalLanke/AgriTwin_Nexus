@@ -105,11 +105,16 @@ export const authService = {
             id: apiUser.id,
             fullName: apiUser.full_name || apiUser.fullName || 'Farmer User',
             email: apiUser.email,
+            state: apiUser.state || '',
+            district: apiUser.district || '',
+            village: apiUser.village || '',
+            preferredLanguage: localStorage.getItem('agritwin_language') || apiUser.preferred_language || 'en',
             role: 'farmer',
             token: response.data.access_token || ('jwt_token_' + Date.now())
           };
           localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sessionUser));
           localStorage.setItem('agritwin_jwt_token', sessionUser.token);
+          this.updateLanguage(sessionUser.preferredLanguage);
           return { success: true, user: sessionUser };
         }
       }
@@ -239,13 +244,32 @@ export const authService = {
           mobile_number: updated.mobileNumber || updated.phone || '',
           state: updated.state || '',
           district: updated.district || '',
-          village: updated.village || ''
+          village: updated.village || '',
+          preferred_language: updated.preferredLanguage || localStorage.getItem('agritwin_language') || 'en'
         });
       }
     } catch (e) {
       console.warn('Backend profile update notice:', e?.response?.data?.detail || e.message);
     }
     return { success: true, user: updated };
+  },
+
+  /** Persist the selected email language for backend-generated messages. */
+  async updateLanguage(language) {
+    const current = this.getCurrentUser();
+    if (!current?.id || !current?.email) return;
+    try {
+      if (await isBackendAvailable()) {
+        await apiClient.put(`/auth/profile/${current.id}`, {
+          full_name: current.fullName || 'Farmer',
+          email: current.email,
+          preferred_language: language
+        });
+      }
+      this.setCurrentUser({ preferredLanguage: language });
+    } catch (e) {
+      console.warn('Could not sync language preference with backend:', e?.response?.data?.detail || e.message);
+    }
   },
 
   /**

@@ -11,7 +11,12 @@ function readCropResult(farm, detection) {
   const source = detection?.detectionSource || detection?.detection_source || '';
   const vegetationStatus = detection?.vegetationStatus || detection?.vegetation_status;
   const landUseStatus = detection?.landUseStatus || detection?.land_use_status;
-  if ((detection || ['non_farm_area', 'land_use_unverified', 'vegetation_unverified', 'no_active_vegetation', 'satellite_unavailable'].includes(status)) && (
+  const catalogOutageEstimate = Boolean(
+    (detection?.vegetationSourceUnavailable || detection?.vegetation_source_unavailable) &&
+    status === 'low_confidence' &&
+    landUseStatus === 'farm_candidate'
+  );
+  if (!catalogOutageEstimate && (detection || ['non_farm_area', 'land_use_unverified', 'vegetation_unverified', 'no_active_vegetation', 'satellite_unavailable'].includes(status)) && (
     ['non_farm_area', 'land_use_unverified', 'vegetation_unverified', 'no_active_vegetation', 'satellite_unavailable'].includes(status) ||
     ['non_farm', 'unclassified'].includes(landUseStatus) ||
     ['not_vegetated', 'vegetation_inconclusive', 'vegetation_unverified'].includes(vegetationStatus)
@@ -33,6 +38,8 @@ export default function FarmerGuidanceCard({ farm, detection = null, weather = n
   const text = farmerCopy(language);
   const result = readCropResult(farm, detection);
   const current = weather?._raw?.current || weather?.current || {};
+  const vegetationSourceUnavailable = detection?.vegetationSourceUnavailable || detection?.vegetation_source_unavailable;
+  const vegetationReason = detection?.vegetationReason || detection?.vegetation_reason;
   const weatherIsReal = weather?._raw?.status === 'available' || weather?.status === 'available';
   const rain = Number(current.rainfall_mm ?? current.rainfallMm);
   const wind = Number(current.wind_speed_kmh ?? current.windSpeedKmh);
@@ -56,6 +63,7 @@ export default function FarmerGuidanceCard({ farm, detection = null, weather = n
         <strong style={styles.cropName}>{crop ? translateCrop(crop, language) : text.unavailable}</strong>
       </div>
       <p style={styles.source}>{text.source}: {sourceText}</p>
+      {vegetationSourceUnavailable && vegetationReason && <p role="status" style={styles.note}>{vegetationReason}</p>}
       {result.label !== 'confirmed' && result.label !== 'satellite' && (
         <p style={styles.note}>{text[result.note || 'vegetationOnly']}</p>
       )}
